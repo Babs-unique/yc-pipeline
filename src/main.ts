@@ -1,0 +1,85 @@
+import { parseEnv } from "./config/env.js";
+import { createDatabaseClient } from "./db/client.js";
+import { SeedwatchRepository } from "./db/repository.js";
+import { createLogger } from "./lib/logger.js";
+import { AnthropicLeadExtractor } from "./providers/anthropic-extractor.js";
+import { HunterEmailProvider } from "./providers/hunter-email-provider.js";
+import { RssFeedSource } from "./providers/rss-parser.js";
+import { TelegramBot } from "./bot/telegram-bot.js";
+import { CleanupJob } from "./jobs/cleanup.js";
+import { FeedPollJob, type PollState } from "./jobs/poll-feeds.js";
+import { JobScheduler } from "./jobs/scheduler.js";
+import { closeHealthServer, startHealthServer } from "./health/server.js";
+
+async function main(): Promise<void> {
+  const config = parseEnv(process.env);
+  const logger = createLogger(config);
+  const database = createDatabaseClient();
+  await database.$connect();
+
+  const repository = new SeedwatchRepository(database);
+  const pollState: PollState = { lastPollAt: null, paused: false };
+  const notifier = new TelegramBot(
+    config,
+    repository,
+    {
+      pause: () => {
+        pollState.paused = true;
+      },
+      resume: () => {
+        pollState.paused = false;
+      },
+      isPaused: () => pollState.paused,
+    },
+    pollState,
+    logger,
+  );
+  const pollJob = new FeedPollJob(
+    config,
+    new RssFeedSource(),
+    new AnthropicLeadExtractor(config),
+    new HunterEmailProvider(config, repository, logger),
+    repository,
+    notifier,
+    logger,
+    pollState,
+  );
+  const cleanupJob = new CleanupJob(config, repository, logger);
+  const scheduler = new JobScheduler(config, pollJob, cleanupJob, logger);
+  const healthServer = startHealthServer(config.PORT, async () => {
+    await database.$queryRaw<Array<{ one: number }>>`SELECT 1 AS one`;
+  });
+  let shuttingDown = false;
+
+  const shutdown = async (signal: string) => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    logger.info({ signal }, "Graceful shutdown started");
+    await scheduler.stop();
+    try {
+      await pollJob.stop();
+      await notifier.stop();
+      await closeHealthServer(healthServer);
+    } catch (error) {
+      logger.error({ err: error }, "A shutdown component did not stop cleanly");
+    } finally {
+      await database.$disconnect();
+    }
+    logger.info({}, "Shutdown complete");
+  };
+
+  process.once("SIGINT", () => {
+    void shutdown("SIGINT");
+  });
+  process.once("SIGTERM", () => {
+    void shutdown("SIGTERM");
+  });
+  await notifier.start();
+  logger.info({ port: config.PORT }, "Health endpoint listening");
+  await pollJob.poll();
+}
+
+main().catch((error: unknown) => {
+  console.error(error instanceof Error ? error.message : String(error));
+  process.exitCode = 1;
+});

@@ -1,0 +1,203 @@
+import { autoRetry } from "@grammyjs/auto-retry";
+import { Bot, InlineKeyboard } from "grammy";
+import { OutreachStatus } from "@prisma/client";
+import type { AppConfig } from "../config/env.js";
+import type { LeadNotification } from "../core/types.js";
+import type { BotStore } from "../db/ports.js";
+import type { LeadSummary } from "../db/types.js";
+import type { Notifier } from "../providers/interfaces.js";
+
+export interface PollControl {
+  pause(): void;
+  resume(): void;
+  isPaused(): boolean;
+}
+
+export interface BotStats {
+  lastPollAt: Date | null;
+}
+
+const EMAIL_ICON: Record<string, string> = {
+  valid: "✅",
+  accept_all: "🟡",
+  guess: "❓",
+};
+
+function truncate(text: string, limit = 3900): string {
+  return text.length <= limit ? text : `${text.slice(0, limit - 18)}\n… (truncated)`;
+}
+
+function leadText(lead: LeadNotification | LeadSummary): string {
+  const lines = [
+    `${"score" in lead ? lead.score : ""} ${lead.company} raised ${lead.amount ?? lead.roundType ?? "a seed round"}`.trim(),
+    lead.whatItDoes,
+    lead.investors.length ? `Investors: ${lead.investors.join(", ")}` : null,
+    lead.hiringSignal ? `Hiring hint: ${lead.hiringSignal}` : null,
+    lead.remoteFriendly ? "Remote-friendly" : null,
+    "",
+    lead.contacts.length
+      ? lead.contacts
+          .map(
+            (contact) =>
+              `${EMAIL_ICON[contact.status] ?? "•"} ${contact.name || "?"}${contact.title ? ` (${contact.title})` : ""}: ${contact.email}`,
+          )
+          .join("\n")
+      : "No emails found yet",
+    "",
+    `${lead.sourceName} ${lead.sourceUrl}`.trim(),
+  ];
+  return truncate(lines.filter((line): line is string => line !== null).join("\n"));
+}
+
+function keyboard(leadId: string): InlineKeyboard {
+  return new InlineKeyboard()
+    .text("Contacted", `status:contacted:${leadId}`)
+    .text("Replied", `status:replied:${leadId}`)
+    .row()
+    .text("Skip", `status:skipped:${leadId}`)
+    .text("Copy emails", `emails:${leadId}`);
+}
+
+export class TelegramBot implements Notifier {
+  private readonly bot: Bot;
+  private readonly allowedChats: Set<string>;
+
+  constructor(
+    config: Pick<
+      AppConfig,
+      "TELEGRAM_BOT_TOKEN" | "TELEGRAM_ALLOWED_CHAT_IDS" | "DB_SIZE_LIMIT_MB"
+    >,
+    private readonly repository: BotStore,
+    private readonly pollControl: PollControl,
+    private readonly stats: BotStats,
+    private readonly logger: { error: (fields: object, message: string) => void },
+  ) {
+    this.bot = new Bot(config.TELEGRAM_BOT_TOKEN);
+    this.bot.api.config.use(autoRetry());
+    this.allowedChats = new Set(config.TELEGRAM_ALLOWED_CHAT_IDS);
+
+    this.bot.use(async (ctx, next) => {
+      const chatId = ctx.chat?.id ?? ctx.callbackQuery?.message?.chat.id;
+      if (chatId === undefined || !this.allowedChats.has(String(chatId))) return;
+      await next();
+    });
+
+    this.bot.command("start", async (ctx) => {
+      await ctx.reply("Seedwatch is running. Use /today, /pending, /stats, /pause, or /resume.");
+    });
+    this.bot.command("today", async (ctx) => {
+      await this.sendList(ctx, "today", "Leads found in the last 24 hours");
+    });
+    this.bot.command("pending", async (ctx) => {
+      await this.sendList(ctx, "pending", "Pending leads");
+    });
+    this.bot.command("stats", async (ctx) => {
+      const stats = await this.repository.statistics();
+      const feeds = await this.repository.feedStates();
+      const failing = feeds.filter((feed) => feed.consecutiveFails > 0);
+      const dbMb = stats.databaseBytes / (1024 * 1024);
+      const overLimit = dbMb >= config.DB_SIZE_LIMIT_MB * 0.8;
+      const feedSummary = failing.length
+        ? failing
+            .map((feed) => `${feed.sourceName || feed.url}: ${feed.consecutiveFails}`)
+            .join("\n")
+        : "None";
+      await ctx.reply(
+        [
+          "Seedwatch stats",
+          `New: ${stats.newCount} | Contacted: ${stats.contactedCount} | Replied: ${stats.repliedCount} | Skipped: ${stats.skippedCount}`,
+          `Hunter credits used today: ${stats.creditsUsedToday}`,
+          `Database: ${dbMb.toFixed(1)} MB / ${config.DB_SIZE_LIMIT_MB} MB${overLimit ? " ⚠️ nearing limit" : ""}`,
+          `Last poll: ${this.stats.lastPollAt?.toISOString() ?? "not run yet"}`,
+          `Feeds failing: ${failing.length}\n${feedSummary}`,
+          `Polling: ${this.pollControl.isPaused() ? "paused" : "active"}`,
+        ].join("\n"),
+      );
+    });
+    this.bot.command("pause", async (ctx) => {
+      this.pollControl.pause();
+      await ctx.reply("Polling paused. Cleanup and the bot remain active.");
+    });
+    this.bot.command("resume", async (ctx) => {
+      this.pollControl.resume();
+      await ctx.reply("Polling resumed.");
+    });
+    this.bot.callbackQuery(/^status:(contacted|replied|skipped):([0-9a-f-]+)$/i, async (ctx) => {
+      const match = ctx.match;
+      const action = match[1];
+      const leadId = match[2];
+      if (!action || !leadId) {
+        await ctx.answerCallbackQuery({ text: "Invalid lead action" });
+        return;
+      }
+      const status = action as "contacted" | "replied" | "skipped";
+      const updated = await this.repository.updateOutreachStatus(leadId, OutreachStatus[status]);
+      await ctx.answerCallbackQuery({ text: updated ? `Marked ${status}` : "Lead not found" });
+    });
+    this.bot.callbackQuery(/^emails:([0-9a-f-]+)$/i, async (ctx) => {
+      const leadId = ctx.match[1];
+      if (!leadId) {
+        await ctx.answerCallbackQuery({ text: "Invalid lead ID" });
+        return;
+      }
+      const lead = await this.repository.getLead(leadId);
+      if (!lead || !lead.contacts.length) {
+        await ctx.answerCallbackQuery({ text: "No email addresses to copy" });
+        return;
+      }
+      await ctx.answerCallbackQuery({ text: "Email list sent below" });
+      await ctx.reply(truncate(lead.contacts.map((contact) => contact.email).join("\n")));
+    });
+    this.bot.catch((error) => {
+      this.logger.error(
+        { err: error.error, updateId: error.ctx.update.update_id },
+        "Telegram update failed",
+      );
+    });
+  }
+
+  async start(): Promise<void> {
+    await this.bot.api.setMyCommands([
+      { command: "start", description: "Show help" },
+      { command: "today", description: "Leads from the last 24 hours" },
+      { command: "pending", description: "Leads still marked new" },
+      { command: "stats", description: "Pipeline, feed, credit and database stats" },
+      { command: "pause", description: "Pause feed polling" },
+      { command: "resume", description: "Resume feed polling" },
+    ]);
+    void this.bot.start().catch((error: unknown) => {
+      this.logger.error({ err: error }, "Telegram polling stopped unexpectedly");
+    });
+  }
+
+  async stop(): Promise<void> {
+    await this.bot.stop();
+  }
+
+  async sendLead(lead: LeadNotification): Promise<void> {
+    for (const chatId of this.allowedChats) {
+      await this.bot.api.sendMessage(chatId, leadText(lead), { reply_markup: keyboard(lead.id) });
+    }
+  }
+
+  async sendAlert(text: string): Promise<void> {
+    for (const chatId of this.allowedChats) {
+      await this.bot.api.sendMessage(chatId, truncate(text));
+    }
+  }
+
+  private async sendList(
+    ctx: { reply: (text: string, options?: { reply_markup?: InlineKeyboard }) => Promise<unknown> },
+    kind: "today" | "pending",
+    title: string,
+  ): Promise<void> {
+    const leads = await this.repository.listLeads(kind);
+    if (!leads.length) {
+      await ctx.reply(`${title}: none.`);
+      return;
+    }
+    for (const lead of leads) {
+      await ctx.reply(leadText(lead), { reply_markup: keyboard(lead.id) });
+    }
+  }
+}
