@@ -1,0 +1,305 @@
+import { createHash } from "node:crypto";
+import { OutreachStatus } from "@prisma/client";
+import type { Prisma, PrismaClient } from "@prisma/client";
+import type { Contact } from "../core/types.js";
+import { COMPANY_DEDUPE_DAYS } from "../config/constants.js";
+import { normalizeCompanyName, normalizeDomain } from "../core/dedupe.js";
+import type { SeedwatchStore } from "./ports.js";
+import type { LeadSummary, PersistLeadInput, PersistLeadResult } from "./types.js";
+
+export type { LeadSummary, PersistLeadInput, PersistLeadResult } from "./types.js";
+
+const toContact = (contact: {
+  name: string;
+  title: string | null;
+  email: string;
+  emailStatus: string;
+  score: number | null;
+  source: string;
+}): Contact => ({
+  name: contact.name,
+  title: contact.title,
+  email: contact.email,
+  status: contact.emailStatus as Contact["status"],
+  score: contact.score,
+  source: contact.source as Contact["source"],
+});
+
+function toSummary(
+  lead: Prisma.LeadGetPayload<{ include: { company: true; contacts: true } }>,
+): LeadSummary {
+  return {
+    id: lead.id,
+    company: lead.company.name,
+    amount: lead.amount,
+    roundType: lead.roundType,
+    whatItDoes: lead.whatItDoes,
+    investors: lead.investors,
+    hiringSignal: lead.hiringSignal,
+    remoteFriendly: lead.remoteFriendly,
+    sourceName: lead.sourceName,
+    sourceUrl: lead.sourceUrl,
+    contacts: lead.contacts.map(toContact),
+    createdAt: lead.createdAt,
+  };
+}
+
+export class SeedwatchRepository implements SeedwatchStore {
+  constructor(private readonly db: PrismaClient) {}
+
+  async isSeen(url: string): Promise<boolean> {
+    const urlHash = createHash("sha256").update(url).digest("hex");
+    return (
+      (await this.db.seenItem.findUnique({ where: { urlHash }, select: { urlHash: true } })) !==
+      null
+    );
+  }
+
+  async hasAnySeen(): Promise<boolean> {
+    return (await this.db.seenItem.count()) > 0;
+  }
+
+  async markSeen(url: string, source: string): Promise<void> {
+    const urlHash = createHash("sha256").update(url).digest("hex");
+    await this.db.seenItem.createMany({
+      data: [{ urlHash, url, source }],
+      skipDuplicates: true,
+    });
+  }
+
+  async saveLead(input: PersistLeadInput, now = new Date()): Promise<PersistLeadResult> {
+    const name = input.lead.company?.trim();
+    if (!name) return { duplicate: false, notification: null };
+    const normalizedName = normalizeCompanyName(name);
+    const domain = normalizeDomain(input.lead.domain);
+    if (!normalizedName) return { duplicate: false, notification: null };
+    const dedupeSince = new Date(now.getTime() - COMPANY_DEDUPE_DAYS * 24 * 60 * 60 * 1000);
+
+    return this.db.$transaction(async (tx) => {
+      const lockKeys = [normalizedName, ...(domain ? [`domain:${domain}`] : [])].sort();
+      for (const lockKey of lockKeys) {
+        await tx.$queryRaw<Array<{ pg_advisory_xact_lock: null }>>`
+          SELECT pg_advisory_xact_lock(hashtext(${lockKey}))
+        `;
+      }
+      const company = await tx.company.findFirst({
+        where: {
+          OR: [{ normalizedName }, ...(domain ? [{ domain }] : [])],
+        },
+      });
+      const resolvedCompany = company
+        ? await tx.company.update({
+            where: { id: company.id },
+            data: {
+              name: company.name || name,
+              ...(company.domain === null && domain ? { domain } : {}),
+            },
+          })
+        : await tx.company.create({ data: { name, normalizedName, domain } });
+
+      const recent = await tx.lead.findFirst({
+        where: { companyId: resolvedCompany.id, createdAt: { gte: dedupeSince } },
+        select: { id: true },
+      });
+      if (recent) return { duplicate: true, notification: null };
+
+      const lead = await tx.lead.create({
+        data: {
+          companyId: resolvedCompany.id,
+          amount: input.lead.amount,
+          roundType: input.lead.roundType,
+          whatItDoes: input.lead.whatItDoes,
+          investors: input.lead.investors,
+          hiringSignal: input.lead.hiringSignal,
+          remoteFriendly: input.lead.remoteFriendly,
+          techHints: input.lead.techHints,
+          sourceUrl: input.sourceUrl,
+          sourceName: input.sourceName,
+          createdAt: now,
+          contacts: {
+            createMany: {
+              data: input.contacts.map((contact) => ({
+                name: contact.name,
+                title: contact.title,
+                email: contact.email.trim().toLowerCase(),
+                emailStatus: contact.status,
+                score: contact.score,
+                source: contact.source,
+              })),
+              skipDuplicates: true,
+            },
+          },
+        },
+        include: { company: true, contacts: true },
+      });
+      const summary = toSummary(lead);
+      return {
+        duplicate: false,
+        notification: { ...summary, score: input.score },
+      };
+    });
+  }
+
+  async listLeads(kind: "today" | "pending", now = new Date()): Promise<LeadSummary[]> {
+    const where: Prisma.LeadWhereInput =
+      kind === "today"
+        ? { createdAt: { gte: new Date(now.getTime() - 24 * 60 * 60 * 1000) } }
+        : { outreachStatus: OutreachStatus.new };
+    const rows = await this.db.lead.findMany({
+      where,
+      include: { company: true, contacts: true },
+      orderBy: { createdAt: "desc" },
+      take: 30,
+    });
+    return rows.map(toSummary);
+  }
+
+  async updateOutreachStatus(id: string, status: OutreachStatus): Promise<boolean> {
+    const result = await this.db.lead.updateMany({
+      where: { id },
+      data: { outreachStatus: status },
+    });
+    return result.count > 0;
+  }
+
+  async getLead(id: string): Promise<LeadSummary | null> {
+    const lead = await this.db.lead.findUnique({
+      where: { id },
+      include: { company: true, contacts: true },
+    });
+    return lead ? toSummary(lead) : null;
+  }
+
+  async statistics(now = new Date()) {
+    const day = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+    const [newCount, contactedCount, repliedCount, skippedCount, usage, size] = await Promise.all([
+      this.db.lead.count({ where: { outreachStatus: OutreachStatus.new } }),
+      this.db.lead.count({ where: { outreachStatus: OutreachStatus.contacted } }),
+      this.db.lead.count({ where: { outreachStatus: OutreachStatus.replied } }),
+      this.db.lead.count({ where: { outreachStatus: OutreachStatus.skipped } }),
+      this.db.enrichmentUsage.findMany({
+        where: { day },
+        select: { provider: true, creditsUsed: true },
+      }),
+      this.db.$queryRaw<Array<{ size_bytes: bigint }>>`
+        SELECT pg_database_size(current_database()) AS size_bytes
+      `,
+    ]);
+    return {
+      newCount,
+      contactedCount,
+      repliedCount,
+      skippedCount,
+      creditsUsedToday: usage.reduce((sum, item) => sum + item.creditsUsed, 0),
+      databaseBytes: Number(size[0]?.size_bytes ?? 0n),
+    };
+  }
+
+  async feedStates() {
+    return this.db.feedState.findMany({ orderBy: { url: "asc" } });
+  }
+
+  async recordFeedSuccess(url: string, sourceName: string): Promise<void> {
+    await this.db.feedState.upsert({
+      where: { url },
+      create: { url, sourceName, consecutiveFails: 0, lastSuccessAt: new Date(), lastError: null },
+      update: { sourceName, consecutiveFails: 0, lastSuccessAt: new Date(), lastError: null },
+    });
+  }
+
+  async recordFeedFailure(url: string, sourceName: string, error: string): Promise<number> {
+    const existing = await this.db.feedState.findUnique({
+      where: { url },
+      select: { consecutiveFails: true },
+    });
+    const consecutiveFails = (existing?.consecutiveFails ?? 0) + 1;
+    await this.db.feedState.upsert({
+      where: { url },
+      create: { url, sourceName, consecutiveFails, lastFailureAt: new Date(), lastError: error },
+      update: { sourceName, consecutiveFails, lastFailureAt: new Date(), lastError: error },
+    });
+    return consecutiveFails;
+  }
+
+  async reserveHunterCredit(maxPerDay: number, now = new Date()): Promise<boolean> {
+    const day = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+    const reserved = await this.db.$queryRaw<Array<{ credits_used: number }>>`
+      INSERT INTO enrichment_usage (day, provider, credits_used)
+      VALUES (${day}::date, 'hunter', 1)
+      ON CONFLICT (day, provider) DO UPDATE
+      SET credits_used = enrichment_usage.credits_used + 1
+      WHERE enrichment_usage.credits_used < ${maxPerDay}
+        AND (enrichment_usage.blocked_until IS NULL OR enrichment_usage.blocked_until <= NOW())
+      RETURNING credits_used
+    `;
+    return reserved.length > 0;
+  }
+
+  async blockHunterForToday(now = new Date()): Promise<void> {
+    const day = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+    const tomorrow = new Date(day.getTime() + 24 * 60 * 60 * 1000);
+    await this.db.enrichmentUsage.upsert({
+      where: { day_provider: { day, provider: "hunter" } },
+      create: { day, provider: "hunter", blockedUntil: tomorrow },
+      update: { blockedUntil: tomorrow },
+    });
+  }
+
+  async deleteSeenBatch(before: Date, take: number): Promise<number> {
+    const rows = await this.db.seenItem.findMany({
+      where: { firstSeenAt: { lt: before } },
+      select: { urlHash: true },
+      take,
+    });
+    if (!rows.length) return 0;
+    return (
+      await this.db.seenItem.deleteMany({
+        where: { urlHash: { in: rows.map((row) => row.urlHash) } },
+      })
+    ).count;
+  }
+
+  async deleteLeadsBatch(status: OutreachStatus, before: Date, take: number): Promise<number> {
+    const rows = await this.db.lead.findMany({
+      where: { outreachStatus: status, createdAt: { lt: before } },
+      select: { id: true },
+      take,
+    });
+    if (!rows.length) return 0;
+    return (await this.db.lead.deleteMany({ where: { id: { in: rows.map((row) => row.id) } } }))
+      .count;
+  }
+
+  async deleteUsageBatch(before: Date, take: number): Promise<number> {
+    const rows = await this.db.enrichmentUsage.findMany({
+      where: { day: { lt: before } },
+      select: { day: true, provider: true },
+      take,
+    });
+    if (!rows.length) return 0;
+    return (
+      await this.db.enrichmentUsage.deleteMany({
+        where: { OR: rows.map((row) => ({ day: row.day, provider: row.provider })) },
+      })
+    ).count;
+  }
+
+  async tryAcquireCleanupLock(): Promise<boolean> {
+    const lock = await this.db.$queryRaw<Array<{ name: string }>>`
+      INSERT INTO job_locks (name, lease_until)
+      VALUES ('cleanup', NOW() + INTERVAL '1 hour')
+      ON CONFLICT (name) DO UPDATE
+      SET lease_until = NOW() + INTERVAL '1 hour'
+      WHERE job_locks.lease_until <= NOW()
+      RETURNING name
+    `;
+    return lock.length > 0;
+  }
+
+  async releaseCleanupLock(): Promise<void> {
+    await this.db.jobLock.updateMany({
+      where: { name: "cleanup" },
+      data: { leaseUntil: new Date(0) },
+    });
+  }
+}

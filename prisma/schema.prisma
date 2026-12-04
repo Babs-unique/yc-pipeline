@@ -1,0 +1,107 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+enum OutreachStatus {
+  new
+  contacted
+  replied
+  skipped
+}
+
+model SeenItem {
+  urlHash     String   @id @map("url_hash")
+  url         String
+  source      String
+  firstSeenAt DateTime @default(now()) @map("first_seen_at") @db.Timestamptz(6)
+
+  @@index([firstSeenAt])
+  @@map("seen_items")
+}
+
+model Company {
+  id             String   @id @default(uuid()) @db.Uuid
+  name           String
+  domain         String?  @unique
+  normalizedName String   @unique @map("normalized_name")
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  leads          Lead[]
+
+  @@map("companies")
+}
+
+model Lead {
+  id             String         @id @default(uuid()) @db.Uuid
+  companyId      String         @map("company_id") @db.Uuid
+  company        Company        @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  amount         String?
+  roundType      String?        @map("round_type")
+  whatItDoes     String?        @map("what_it_does")
+  investors      String[]       @default([])
+  hiringSignal   String?        @map("hiring_signal")
+  remoteFriendly Boolean?       @map("remote_friendly")
+  techHints      String[]       @default([]) @map("tech_hints")
+  sourceUrl      String         @map("source_url")
+  sourceName     String         @default("") @map("source_name")
+  outreachStatus OutreachStatus @default(new) @map("outreach_status")
+  notes          String?
+  createdAt      DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime       @updatedAt @map("updated_at") @db.Timestamptz(6)
+  contacts       Contact[]
+
+  @@index([createdAt])
+  @@index([outreachStatus, createdAt])
+  @@index([companyId, createdAt])
+  @@map("leads")
+}
+
+model Contact {
+  id        String   @id @default(uuid()) @db.Uuid
+  leadId    String   @map("lead_id") @db.Uuid
+  lead      Lead     @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  name      String
+  title     String?
+  email     String
+  emailStatus String @map("email_status")
+  score     Int?
+  source    String
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@unique([leadId, email])
+  @@index([leadId])
+  @@map("contacts")
+}
+
+model EnrichmentUsage {
+  day         DateTime @db.Date
+  provider    String
+  creditsUsed Int      @default(0) @map("credits_used")
+  blockedUntil DateTime? @map("blocked_until") @db.Timestamptz(6)
+
+  @@id([day, provider])
+  @@map("enrichment_usage")
+}
+
+model FeedState {
+  url             String   @id
+  sourceName      String   @default("") @map("source_name")
+  consecutiveFails Int     @default(0) @map("consecutive_fails")
+  lastSuccessAt   DateTime? @map("last_success_at") @db.Timestamptz(6)
+  lastFailureAt   DateTime? @map("last_failure_at") @db.Timestamptz(6)
+  lastError       String?  @map("last_error")
+
+  @@map("feed_state")
+}
+
+model JobLock {
+  name       String   @id
+  leaseUntil DateTime @map("lease_until") @db.Timestamptz(6)
+
+  @@map("job_locks")
+}
