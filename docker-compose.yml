@@ -1,0 +1,19 @@
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: seedwatch
+      POSTGRES_PASSWORD: seedwatch
+      POSTGRES_DB: seedwatch
+    ports:
+      - "5432:5432"
+    volumes:
+      - seedwatch-postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U seedwatch -d seedwatch"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  seedwatch-postgres:

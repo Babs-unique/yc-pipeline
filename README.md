@@ -1,0 +1,117 @@
+# Seedwatch
+
+Seedwatch watches startup-news RSS feeds for new seed and pre-seed announcements, extracts factual details, optionally looks up founder contact information, and organizes leads in Postgres. It does **not** write or send outreach emails.
+
+## Architecture
+
+```mermaid
+flowchart LR
+  RSS[RSS feeds] --> Poll[Feed poll job]
+  Poll --> Filter[Seed filter and URL dedupe]
+  Filter --> Extract[Anthropic extractor]
+  Extract --> Enrich[Hunter + DNS pattern fallback]
+  Enrich --> Repo[Prisma repositories]
+  Repo --> DB[(Postgres: Supabase or Neon)]
+  Repo --> Bot[grammY Telegram bot]
+  Bot --> User[Allowlisted chat IDs]
+  Cron[10-min poll / 30-min cleanup] --> Poll
+  Cron --> Cleanup[Retention cleanup]
+  Cleanup --> DB
+  Health[GET /health] --> Worker[Worker process]
+```
+
+External APIs are behind provider interfaces. The composition root in `src/main.ts` constructs those adapters and passes their dependencies explicitly.
+
+## Local setup
+
+Requirements: Node.js 20+ (Docker uses Node 22), npm, and Docker Compose or a reachable PostgreSQL instance.
+
+```sh
+npm ci
+cp .env.example .env
+docker compose up -d postgres
+npm run db:generate
+npm run db:migrate
+npm run dev
+```
+
+For local Postgres, the two URLs can be the same. For Supabase/Neon, use the pooled URL for `DATABASE_URL` and direct (non-pooled) URL for `DIRECT_URL`; migrations use the direct URL. The schema is provider-neutral PostgreSQL.
+
+Production build and worker:
+
+```sh
+npm run build
+npm start
+```
+
+The worker exposes `GET /health` on `PORT` (default 3000); it returns 503 when the database check fails. Migrations are not automatically run at worker startup; run `npm run db:migrate` as a deployment step.
+The production image omits the Prisma CLI; run migrations from CI or a migration job with the development dependencies installed and `DIRECT_URL` configured.
+
+## Environment
+
+| Variable                       | Required | Default                   | Description                                                                |
+| ------------------------------ | -------: | ------------------------- | -------------------------------------------------------------------------- |
+| `DATABASE_URL`                 |      Yes | —                         | PostgreSQL pooled/runtime connection string                                |
+| `DIRECT_URL`                   |      Yes | —                         | Direct PostgreSQL URL used by Prisma migrations                            |
+| `ANTHROPIC_API_KEY`            |      Yes | —                         | Article fact extraction                                                    |
+| `ANTHROPIC_MODEL`              |       No | `claude-3-5-haiku-latest` | Anthropic model name                                                       |
+| `HUNTER_API_KEY`               |       No | —                         | Hunter email finder/search/verifier; absent means DNS-checked guesses only |
+| `TELEGRAM_BOT_TOKEN`           |      Yes | —                         | Token created with @BotFather                                              |
+| `TELEGRAM_ALLOWED_CHAT_IDS`    |      Yes | —                         | Comma-separated numeric chat IDs; all other chats are ignored              |
+| `POLL_CRON`                    |       No | `*/10 * * * *`            | Feed polling schedule                                                      |
+| `MAX_ENRICH_PER_DAY`           |       No | `10`                      | Persistent per-UTC-day Hunter request cap                                  |
+| `CLEANUP_BATCH_SIZE`           |       No | `500`                     | Maximum rows removed per database delete                                   |
+| `NEW_LEAD_RETENTION_DAYS`      |       No | `45`                      | Retention for untouched `new` leads                                        |
+| `SKIPPED_LEAD_RETENTION_DAYS`  |       No | `14`                      | Retention for skipped leads                                                |
+| `SEEN_RETENTION_DAYS`          |       No | `14`                      | URL dedupe retention                                                       |
+| `USAGE_RETENTION_DAYS`         |       No | `60`                      | Enrichment usage retention                                                 |
+| `DB_SIZE_LIMIT_MB`             |       No | `450`                     | `/stats` warning threshold is 80% of this limit                            |
+| `FEED_FAILURE_ALERT_THRESHOLD` |       No | `3`                       | Alert when a feed reaches this many consecutive failures                   |
+| `PORT`                         |       No | `3000`                    | Health endpoint port                                                       |
+| `LOG_LEVEL`                    |       No | `info`                    | Pino log level                                                             |
+
+Configuration is validated with Zod before startup. Do not commit `.env` or put secrets in container images.
+
+## Telegram
+
+Create a bot with @BotFather, message it, and find your numeric chat ID (for example via the Bot API `getUpdates`). Set the bot token and chat ID in `.env`; a comma-separated allowlist can include multiple private chats or groups.
+
+Lead cards offer **Contacted**, **Replied**, **Skip**, and **Copy emails**. “Copy emails” sends a plain-text list that can be copied manually (Telegram bots cannot write to a user's clipboard). Commands: `/start`, `/today`, `/pending`, `/stats`, `/pause`, and `/resume`.
+
+## Sample article
+
+`npm run sample` calls the configured Anthropic extractor on a fixed sample article and prints normalized facts. It does not save a lead, call Hunter, or send a Telegram message. The Anthropic API call may consume API usage.
+
+## Add a feed or provider
+
+- Add RSS URLs to `DEFAULT_FEEDS` in `src/config/constants.ts`; feed retrieval has a per-request timeout and retry/backoff, and each feed is isolated from other failures.
+- Implement `FeedSource`, `LeadExtractor`, `EmailProvider`, or `Notifier` from `src/providers/interfaces.ts`, then wire it in `src/main.ts`.
+- Keep provider-specific HTTP, response parsing, and error handling inside that adapter; test fallback/business rules as pure functions.
+
+## Data retention and behavior
+
+- Seen URL hashes expire after 14 days by default.
+- `new` leads older than 45 days and `skipped` leads older than 14 days are removed in bounded batches; contacts cascade with their lead.
+- `contacted` and `replied` leads are retained as outreach history.
+- Duplicate companies are matched by normalized name or domain and suppressed for 14 days.
+- The first poll against a completely empty seen-items table only seeds the seen-item table, preserving the prototype's no-first-run-flood behavior.
+- Hunter usage is reserved persistently before each Hunter request. A 429 pauses Hunter through the current UTC day; DNS-validated guesses remain marked unverified.
+
+## Development checks
+
+```sh
+npm run typecheck
+npm run lint
+npm test
+npm run format:check
+```
+
+GitHub Actions runs typecheck, lint, and tests. Tests mock external providers and cover the seed filter, dedupe boundaries, extractor normalization, enrichment fallback order, and cleanup retention.
+
+## Known gaps and next features
+
+- The process-local pause and last-poll timestamp reset on restart; feed consecutive-failure state and Hunter usage persist.
+- Lead delivery currently happens directly after persistence rather than through a transactional outbox; a Telegram outage can delay notification until the lead is found via `/today` or `/pending`.
+- The runtime image has no production dependency advisories (`npm audit --omit=dev --omit=optional`); the full development/migration dependency tree still reports high advisories through Prisma 6's CLI config dependencies. A major Prisma upgrade is needed to remove those without untested overrides.
+- No interactive editing of notes, amount, founders, or domain is implemented.
+- Candidate follow-ups: SEC EDGAR Form D, Hacker News “Who is hiring”, Google Alerts RSS, a web dashboard, database-backed pause/last-poll state, and a transactional notification outbox.
