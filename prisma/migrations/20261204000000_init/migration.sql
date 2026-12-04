@@ -75,6 +75,7 @@ CREATE TABLE "enrichment_usage" (
 CREATE TABLE "feed_state" (
     "url" TEXT NOT NULL,
     "source_name" TEXT NOT NULL DEFAULT '',
+    "baseline_complete" BOOLEAN NOT NULL DEFAULT false,
     "consecutive_fails" INTEGER NOT NULL DEFAULT 0,
     "last_success_at" TIMESTAMPTZ(6),
     "last_failure_at" TIMESTAMPTZ(6),

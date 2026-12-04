@@ -29,7 +29,6 @@ export class FeedPollJob {
   private running = false;
   private stopping = false;
   private inFlight: Promise<void> | null = null;
-  private firstPoll = true;
 
   constructor(
     private readonly config: Pick<AppConfig, "FEED_FAILURE_ALERT_THRESHOLD">,
@@ -63,13 +62,18 @@ export class FeedPollJob {
   private async execute(): Promise<void> {
     const requestId = randomUUID();
     const log = this.logger.child({ requestId });
-    const baseline = this.firstPoll && !(await this.repository.hasAnySeen());
     const fetched = await Promise.all(
       this.feeds.map(async (url) => {
         try {
           const feed = await this.source.fetch(url);
-          await this.repository.recordFeedSuccess(url, feed.title);
-          return { url, title: feed.title, items: feed.items, failed: false };
+          const baselineComplete = await this.repository.recordFeedSuccess(url, feed.title);
+          return {
+            url,
+            title: feed.title,
+            items: feed.items,
+            failed: false,
+            baseline: !baselineComplete,
+          };
         } catch (error) {
           const message = error instanceof Error ? error.message : String(error);
           const failures = await this.repository.recordFeedFailure(url, url, message);
@@ -83,7 +87,7 @@ export class FeedPollJob {
               log.error({ feed: url, err: alertError }, "Could not send feed failure alert");
             }
           }
-          return { url, title: url, items: [] as FeedItem[], failed: true };
+          return { url, title: url, items: [] as FeedItem[], failed: true, baseline: false };
         }
       }),
     );
@@ -95,10 +99,20 @@ export class FeedPollJob {
         if (!item.link || queuedUrls.has(item.link) || (await this.repository.isSeen(item.link)))
           continue;
         queuedUrls.add(item.link);
-        if (baseline || !isSeedNews(item)) {
+        if (feed.baseline || !isSeedNews(item)) {
           await this.repository.markSeen(item.link, feed.title);
         } else {
           work.push({ item, source: feed.title });
+        }
+      }
+    }
+
+    for (const feed of fetched) {
+      if (!feed.failed && feed.baseline) {
+        try {
+          await this.repository.completeFeedBaseline(feed.url);
+        } catch (error) {
+          log.error({ feed: feed.url, err: error }, "Could not mark feed baseline complete");
         }
       }
     }
@@ -123,7 +137,6 @@ export class FeedPollJob {
       }
     });
 
-    this.firstPoll = false;
     this.state.lastPollAt = new Date();
     log.info(
       { leadsSent: sent, feedsFailed: fetched.filter((feed) => feed.failed).length },

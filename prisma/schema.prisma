@@ -91,6 +91,7 @@ model EnrichmentUsage {
 model FeedState {
   url             String   @id
   sourceName      String   @default("") @map("source_name")
+  baselineComplete Boolean   @default(false) @map("baseline_complete")
   consecutiveFails Int     @default(0) @map("consecutive_fails")
   lastSuccessAt   DateTime? @map("last_success_at") @db.Timestamptz(6)
   lastFailureAt   DateTime? @map("last_failure_at") @db.Timestamptz(6)

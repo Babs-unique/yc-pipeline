@@ -21,7 +21,6 @@ export interface DatabaseStats {
 
 export interface SeedwatchStore {
   isSeen(url: string): Promise<boolean>;
-  hasAnySeen(): Promise<boolean>;
   markSeen(url: string, source: string): Promise<void>;
   saveLead(input: PersistLeadInput, now?: Date): Promise<PersistLeadResult>;
   listLeads(kind: "today" | "pending", now?: Date): Promise<LeadSummary[]>;
@@ -29,7 +28,8 @@ export interface SeedwatchStore {
   getLead(id: string): Promise<LeadSummary | null>;
   statistics(now?: Date): Promise<DatabaseStats>;
   feedStates(): Promise<FeedHealth[]>;
-  recordFeedSuccess(url: string, sourceName: string): Promise<void>;
+  recordFeedSuccess(url: string, sourceName: string): Promise<boolean>;
+  completeFeedBaseline(url: string): Promise<void>;
   recordFeedFailure(url: string, sourceName: string, error: string): Promise<number>;
   reserveHunterCredit(maxPerDay: number, now?: Date): Promise<boolean>;
   blockHunterForToday(now?: Date): Promise<void>;
@@ -56,5 +56,10 @@ export type BotStore = Pick<
 >;
 export type PollStore = Pick<
   SeedwatchStore,
-  "isSeen" | "hasAnySeen" | "markSeen" | "recordFeedSuccess" | "recordFeedFailure" | "saveLead"
+  | "isSeen"
+  | "markSeen"
+  | "recordFeedSuccess"
+  | "completeFeedBaseline"
+  | "recordFeedFailure"
+  | "saveLead"
 >;

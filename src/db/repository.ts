@@ -55,10 +55,6 @@ export class SeedwatchRepository implements SeedwatchStore {
     );
   }
 
-  async hasAnySeen(): Promise<boolean> {
-    return (await this.db.seenItem.count()) > 0;
-  }
-
   async markSeen(url: string, source: string): Promise<void> {
     const urlHash = createHash("sha256").update(url).digest("hex");
     await this.db.seenItem.createMany({
@@ -199,11 +195,30 @@ export class SeedwatchRepository implements SeedwatchStore {
     return this.db.feedState.findMany({ orderBy: { url: "asc" } });
   }
 
-  async recordFeedSuccess(url: string, sourceName: string): Promise<void> {
+  async recordFeedSuccess(url: string, sourceName: string): Promise<boolean> {
+    const previous = await this.db.feedState.findUnique({
+      where: { url },
+      select: { baselineComplete: true },
+    });
     await this.db.feedState.upsert({
       where: { url },
-      create: { url, sourceName, consecutiveFails: 0, lastSuccessAt: new Date(), lastError: null },
+      create: {
+        url,
+        sourceName,
+        baselineComplete: false,
+        consecutiveFails: 0,
+        lastSuccessAt: new Date(),
+        lastError: null,
+      },
       update: { sourceName, consecutiveFails: 0, lastSuccessAt: new Date(), lastError: null },
+    });
+    return previous?.baselineComplete ?? false;
+  }
+
+  async completeFeedBaseline(url: string): Promise<void> {
+    await this.db.feedState.update({
+      where: { url },
+      data: { baselineComplete: true },
     });
   }
 

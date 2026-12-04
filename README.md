@@ -94,7 +94,7 @@ Lead cards offer **Contacted**, **Replied**, **Skip**, and **Copy emails**. “C
 - `new` leads older than 45 days and `skipped` leads older than 14 days are removed in bounded batches; contacts cascade with their lead.
 - `contacted` and `replied` leads are retained as outreach history.
 - Duplicate companies are matched by normalized name or domain and suppressed for 14 days.
-- The first poll against a completely empty seen-items table only seeds the seen-item table, preserving the prototype's no-first-run-flood behavior.
+- Each feed's first successful poll only seeds its seen-item rows, preserving the prototype's no-first-run-flood behavior even when another feed is temporarily failing.
 - Hunter usage is reserved persistently before each Hunter request. A 429 pauses Hunter through the current UTC day; DNS-validated guesses remain marked unverified.
 
 ## Development checks
