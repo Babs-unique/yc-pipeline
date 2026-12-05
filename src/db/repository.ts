@@ -174,8 +174,8 @@ export class SeedwatchRepository implements SeedwatchStore {
       this.db.lead.count({ where: { outreachStatus: OutreachStatus.replied } }),
       this.db.lead.count({ where: { outreachStatus: OutreachStatus.skipped } }),
       this.db.enrichmentUsage.findMany({
-        where: { day },
-        select: { provider: true, creditsUsed: true },
+        where: { day, provider: "apollo" },
+        select: { requestsUsed: true },
       }),
       this.db.$queryRaw<Array<{ size_bytes: bigint }>>`
         SELECT pg_database_size(current_database()) AS size_bytes
@@ -186,7 +186,7 @@ export class SeedwatchRepository implements SeedwatchStore {
       contactedCount,
       repliedCount,
       skippedCount,
-      creditsUsedToday: usage.reduce((sum, item) => sum + item.creditsUsed, 0),
+      apolloRequestsToday: usage.reduce((sum, item) => sum + item.requestsUsed, 0),
       databaseBytes: Number(size[0]?.size_bytes ?? 0n),
     };
   }
@@ -236,27 +236,31 @@ export class SeedwatchRepository implements SeedwatchStore {
     return consecutiveFails;
   }
 
-  async reserveHunterCredit(maxPerDay: number, now = new Date()): Promise<boolean> {
+  async reserveApolloRequest(maxPerDay: number, now = new Date()): Promise<boolean> {
     const day = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
-    const reserved = await this.db.$queryRaw<Array<{ credits_used: number }>>`
-      INSERT INTO enrichment_usage (day, provider, credits_used)
-      VALUES (${day}::date, 'hunter', 1)
+    const reserved = await this.db.$queryRaw<Array<{ requests_used: number }>>`
+      INSERT INTO enrichment_usage (day, provider, requests_used)
+      SELECT ${day}::date, 'apollo', 1
+      WHERE NOT EXISTS (
+        SELECT 1 FROM enrichment_usage
+        WHERE provider = 'apollo' AND blocked_until > NOW()
+      )
       ON CONFLICT (day, provider) DO UPDATE
-      SET credits_used = enrichment_usage.credits_used + 1
-      WHERE enrichment_usage.credits_used < ${maxPerDay}
+      SET requests_used = enrichment_usage.requests_used + 1
+      WHERE enrichment_usage.requests_used < ${maxPerDay}
         AND (enrichment_usage.blocked_until IS NULL OR enrichment_usage.blocked_until <= NOW())
-      RETURNING credits_used
+      RETURNING requests_used
     `;
     return reserved.length > 0;
   }
 
-  async blockHunterForToday(now = new Date()): Promise<void> {
+  async deferApolloUntil(retryAfterSeconds: number, now = new Date()): Promise<void> {
     const day = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
-    const tomorrow = new Date(day.getTime() + 24 * 60 * 60 * 1000);
+    const blockedUntil = new Date(now.getTime() + retryAfterSeconds * 1000);
     await this.db.enrichmentUsage.upsert({
-      where: { day_provider: { day, provider: "hunter" } },
-      create: { day, provider: "hunter", blockedUntil: tomorrow },
-      update: { blockedUntil: tomorrow },
+      where: { day_provider: { day, provider: "apollo" } },
+      create: { day, provider: "apollo", blockedUntil },
+      update: { blockedUntil },
     });
   }
 

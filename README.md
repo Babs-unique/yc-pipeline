@@ -9,7 +9,7 @@ flowchart LR
   RSS[RSS feeds] --> Poll[Feed poll job]
   Poll --> Filter[Seed filter and URL dedupe]
   Filter --> Extract[Anthropic extractor]
-  Extract --> Enrich[Hunter + DNS pattern fallback]
+  Extract --> Enrich[Apollo people enrichment + DNS pattern fallback]
   Enrich --> Repo[Prisma repositories]
   Repo --> DB[(Postgres: Supabase or Neon)]
   Repo --> Bot[grammY Telegram bot]
@@ -49,28 +49,32 @@ The production image omits the Prisma CLI; run migrations from CI or a migration
 
 ## Environment
 
-| Variable                       | Required | Default                   | Description                                                                |
-| ------------------------------ | -------: | ------------------------- | -------------------------------------------------------------------------- |
-| `DATABASE_URL`                 |      Yes | —                         | PostgreSQL pooled/runtime connection string                                |
-| `DIRECT_URL`                   |      Yes | —                         | Direct PostgreSQL URL used by Prisma migrations                            |
-| `ANTHROPIC_API_KEY`            |      Yes | —                         | Article fact extraction                                                    |
-| `ANTHROPIC_MODEL`              |       No | `claude-3-5-haiku-latest` | Anthropic model name                                                       |
-| `HUNTER_API_KEY`               |       No | —                         | Hunter email finder/search/verifier; absent means DNS-checked guesses only |
-| `TELEGRAM_BOT_TOKEN`           |      Yes | —                         | Token created with @BotFather                                              |
-| `TELEGRAM_ALLOWED_CHAT_IDS`    |      Yes | —                         | Comma-separated numeric chat IDs; all other chats are ignored              |
-| `POLL_CRON`                    |       No | `*/10 * * * *`            | Feed polling schedule                                                      |
-| `MAX_ENRICH_PER_DAY`           |       No | `10`                      | Persistent per-UTC-day Hunter request cap                                  |
-| `CLEANUP_BATCH_SIZE`           |       No | `500`                     | Maximum rows removed per database delete                                   |
-| `NEW_LEAD_RETENTION_DAYS`      |       No | `45`                      | Retention for untouched `new` leads                                        |
-| `SKIPPED_LEAD_RETENTION_DAYS`  |       No | `14`                      | Retention for skipped leads                                                |
-| `SEEN_RETENTION_DAYS`          |       No | `14`                      | URL dedupe retention                                                       |
-| `USAGE_RETENTION_DAYS`         |       No | `60`                      | Enrichment usage retention                                                 |
-| `DB_SIZE_LIMIT_MB`             |       No | `450`                     | `/stats` warning threshold is 80% of this limit                            |
-| `FEED_FAILURE_ALERT_THRESHOLD` |       No | `3`                       | Alert when a feed reaches this many consecutive failures                   |
-| `PORT`                         |       No | `3000`                    | Health endpoint port                                                       |
-| `LOG_LEVEL`                    |       No | `info`                    | Pino log level                                                             |
+| Variable                       | Required | Default                   | Description                                                   |
+| ------------------------------ | -------: | ------------------------- | ------------------------------------------------------------- |
+| `DATABASE_URL`                 |      Yes | —                         | PostgreSQL pooled/runtime connection string                   |
+| `DIRECT_URL`                   |      Yes | —                         | Direct PostgreSQL URL used by Prisma migrations               |
+| `ANTHROPIC_API_KEY`            |      Yes | —                         | Article fact extraction                                       |
+| `ANTHROPIC_MODEL`              |       No | `claude-3-5-haiku-latest` | Anthropic model name                                          |
+| `APOLLO_API_KEY`               |      Yes | —                         | Scoped Apollo API key with access to `api/v1/people/match`    |
+| `TELEGRAM_BOT_TOKEN`           |      Yes | —                         | Token created with @BotFather                                 |
+| `TELEGRAM_ALLOWED_CHAT_IDS`    |      Yes | —                         | Comma-separated numeric chat IDs; all other chats are ignored |
+| `POLL_CRON`                    |       No | `*/10 * * * *`            | Feed polling schedule                                         |
+| `MAX_APOLLO_LOOKUPS_PER_DAY`   |       No | `10`                      | Persistent per-UTC-day cap on Apollo enrichment requests      |
+| `CLEANUP_BATCH_SIZE`           |       No | `500`                     | Maximum rows removed per database delete                      |
+| `NEW_LEAD_RETENTION_DAYS`      |       No | `45`                      | Retention for untouched `new` leads                           |
+| `SKIPPED_LEAD_RETENTION_DAYS`  |       No | `14`                      | Retention for skipped leads                                   |
+| `SEEN_RETENTION_DAYS`          |       No | `14`                      | URL dedupe retention                                          |
+| `USAGE_RETENTION_DAYS`         |       No | `60`                      | Enrichment usage retention                                    |
+| `DB_SIZE_LIMIT_MB`             |       No | `450`                     | `/stats` warning threshold is 80% of this limit               |
+| `FEED_FAILURE_ALERT_THRESHOLD` |       No | `3`                       | Alert when a feed reaches this many consecutive failures      |
+| `PORT`                         |       No | `3000`                    | Health endpoint port                                          |
+| `LOG_LEVEL`                    |       No | `info`                    | Pino log level                                                |
 
 Configuration is validated with Zod before startup. Do not commit `.env` or put secrets in container images.
+
+Apollo integration follows the official [authentication guide](https://docs.apollo.io/reference/authentication) and [People Enrichment API](https://docs.apollo.io/reference/people-enrichment). Create a scoped API key with access to the people enrichment endpoint (`api/v1/people/match`). Apollo notes that free-account API access can have eligibility requirements. The adapter sends the founder's name with the extracted company domain when available, otherwise the company name. It uses `x-api-key` and explicitly disables phone and personal-email reveals.
+
+The configured daily cap limits **API lookup requests**, not Apollo credits. Apollo documents people enrichment as consuming 1–9 credits per person when qualifying data is returned (without waterfall enrichment); a returned mobile number can add 8 credits. Seedwatch never requests phone data or enables waterfall. Check [Apollo pricing and credits](https://docs.apollo.io/docs/api-pricing) and your own plan because credit rules vary. `/stats` reports lookup requests, not credits actually charged. Apollo `429` responses are deferred using the documented `Retry-After` header (or its documented retry suggestion); `403` responses are logged with a reminder to check key scope/plan.
 
 ## Telegram
 
@@ -80,7 +84,7 @@ Lead cards offer **Contacted**, **Replied**, **Skip**, and **Copy emails**. “C
 
 ## Sample article
 
-`npm run sample` calls the configured Anthropic extractor on a fixed sample article and prints normalized facts. It does not save a lead, call Hunter, or send a Telegram message. The Anthropic API call may consume API usage.
+`npm run sample` calls the configured Anthropic extractor on a fixed sample article and prints normalized facts. It does not save a lead, call Apollo, or send a Telegram message. The Anthropic API call may consume API usage.
 
 ## Add a feed or provider
 
@@ -95,7 +99,7 @@ Lead cards offer **Contacted**, **Replied**, **Skip**, and **Copy emails**. “C
 - `contacted` and `replied` leads are retained as outreach history.
 - Duplicate companies are matched by normalized name or domain and suppressed for 14 days.
 - Each feed's first successful poll only seeds its seen-item rows, preserving the prototype's no-first-run-flood behavior even when another feed is temporarily failing.
-- Hunter usage is reserved persistently before each Hunter request. A 429 pauses Hunter through the current UTC day; DNS-validated guesses remain marked unverified.
+- Apollo lookup requests are reserved persistently before enrichment and capped per UTC day. Apollo's `verified` email status is shown as valid; statuses it does not confirm remain unknown. This integration does not call Apollo's separate beta email-validation endpoint, which can incur an additional credit and runs asynchronously. If Apollo returns no email (or a scoped-key denial), a DNS-checked pattern guess can be used and is always marked unverified. A `429` defers further lookups until the returned retry window.
 
 ## Development checks
 
@@ -106,11 +110,11 @@ npm test
 npm run format:check
 ```
 
-GitHub Actions runs typecheck, lint, and tests. Tests mock external providers and cover the seed filter, dedupe boundaries, extractor normalization, enrichment fallback order, and cleanup retention.
+GitHub Actions runs typecheck, lint, and tests. Tests mock external providers and cover the seed filter, dedupe boundaries, extractor normalization, Apollo enrichment/fallback behavior, and cleanup retention.
 
 ## Known gaps and next features
 
-- The process-local pause and last-poll timestamp reset on restart; feed consecutive-failure state and Hunter usage persist.
+- The process-local pause and last-poll timestamp reset on restart; feed consecutive-failure state and Apollo lookup-budget/cooldown state persist.
 - Lead delivery currently happens directly after persistence rather than through a transactional outbox; a Telegram outage can delay notification until the lead is found via `/today` or `/pending`.
 - The runtime image has no production dependency advisories (`npm audit --omit=dev --omit=optional`); the full development/migration dependency tree still reports high advisories through Prisma 6's CLI config dependencies. A major Prisma upgrade is needed to remove those without untested overrides.
 - No interactive editing of notes, amount, founders, or domain is implemented.

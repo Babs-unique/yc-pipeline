@@ -25,7 +25,7 @@ export interface Contact {
   email: string;
   status: EmailStatus;
   score: number | null;
-  source: "hunter-finder" | "hunter-search" | "pattern";
+  source: "apollo-enrichment" | "pattern";
 }
 
 export interface FeedItem {

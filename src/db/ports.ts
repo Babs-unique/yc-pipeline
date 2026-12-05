@@ -15,7 +15,7 @@ export interface DatabaseStats {
   contactedCount: number;
   repliedCount: number;
   skippedCount: number;
-  creditsUsedToday: number;
+  apolloRequestsToday: number;
   databaseBytes: number;
 }
 
@@ -31,8 +31,8 @@ export interface SeedwatchStore {
   recordFeedSuccess(url: string, sourceName: string): Promise<boolean>;
   completeFeedBaseline(url: string): Promise<void>;
   recordFeedFailure(url: string, sourceName: string, error: string): Promise<number>;
-  reserveHunterCredit(maxPerDay: number, now?: Date): Promise<boolean>;
-  blockHunterForToday(now?: Date): Promise<void>;
+  reserveApolloRequest(maxPerDay: number, now?: Date): Promise<boolean>;
+  deferApolloUntil(retryAfterSeconds: number, now?: Date): Promise<void>;
   deleteSeenBatch(before: Date, take: number): Promise<number>;
   deleteLeadsBatch(status: OutreachStatus, before: Date, take: number): Promise<number>;
   deleteUsageBatch(before: Date, take: number): Promise<number>;
@@ -41,7 +41,7 @@ export interface SeedwatchStore {
 }
 
 export type LeadProcessingStore = Pick<SeedwatchStore, "markSeen" | "saveLead">;
-export type EnrichmentStore = Pick<SeedwatchStore, "reserveHunterCredit" | "blockHunterForToday">;
+export type EnrichmentStore = Pick<SeedwatchStore, "reserveApolloRequest" | "deferApolloUntil">;
 export type CleanupStore = Pick<
   SeedwatchStore,
   | "tryAcquireCleanupLock"

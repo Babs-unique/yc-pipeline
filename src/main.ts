@@ -3,7 +3,7 @@ import { createDatabaseClient } from "./db/client.js";
 import { SeedwatchRepository } from "./db/repository.js";
 import { createLogger } from "./lib/logger.js";
 import { AnthropicLeadExtractor } from "./providers/anthropic-extractor.js";
-import { HunterEmailProvider } from "./providers/hunter-email-provider.js";
+import { ApolloEmailProvider } from "./providers/apollo-email-provider.js";
 import { RssFeedSource } from "./providers/rss-parser.js";
 import { TelegramBot } from "./bot/telegram-bot.js";
 import { CleanupJob } from "./jobs/cleanup.js";
@@ -38,7 +38,7 @@ async function main(): Promise<void> {
     config,
     new RssFeedSource(),
     new AnthropicLeadExtractor(config),
-    new HunterEmailProvider(config, repository, logger),
+    new ApolloEmailProvider(config, repository, logger),
     repository,
     notifier,
     logger,

@@ -106,7 +106,7 @@ export class TelegramBot implements Notifier {
         [
           "Seedwatch stats",
           `New: ${stats.newCount} | Contacted: ${stats.contactedCount} | Replied: ${stats.repliedCount} | Skipped: ${stats.skippedCount}`,
-          `Hunter credits used today: ${stats.creditsUsedToday}`,
+          `Apollo enrichment requests used today: ${stats.apolloRequestsToday}`,
           `Database: ${dbMb.toFixed(1)} MB / ${config.DB_SIZE_LIMIT_MB} MB${overLimit ? " ⚠️ nearing limit" : ""}`,
           `Last poll: ${this.stats.lastPollAt?.toISOString() ?? "not run yet"}`,
           `Feeds failing: ${failing.length}\n${feedSummary}`,

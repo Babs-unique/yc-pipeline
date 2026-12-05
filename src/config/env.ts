@@ -8,7 +8,7 @@ const envSchema = z.object({
   DIRECT_URL: z.string().url(),
   ANTHROPIC_API_KEY: z.string().min(1),
   ANTHROPIC_MODEL: z.string().min(1).default("claude-3-5-haiku-latest"),
-  HUNTER_API_KEY: z.string().min(1).optional(),
+  APOLLO_API_KEY: z.string().min(1),
   TELEGRAM_BOT_TOKEN: z.string().min(1),
   TELEGRAM_ALLOWED_CHAT_IDS: z
     .string()
@@ -25,7 +25,7 @@ const envSchema = z.object({
     .min(1)
     .refine((value) => cron.validate(value), "must be a valid cron expression")
     .default("*/10 * * * *"),
-  MAX_ENRICH_PER_DAY: positiveInt(10),
+  MAX_APOLLO_LOOKUPS_PER_DAY: positiveInt(10),
   CLEANUP_BATCH_SIZE: positiveInt(500),
   NEW_LEAD_RETENTION_DAYS: positiveInt(45),
   SKIPPED_LEAD_RETENTION_DAYS: positiveInt(14),

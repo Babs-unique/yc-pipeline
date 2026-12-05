@@ -81,7 +81,7 @@ model Contact {
 model EnrichmentUsage {
   day         DateTime @db.Date
   provider    String
-  creditsUsed Int      @default(0) @map("credits_used")
+  requestsUsed Int       @default(0) @map("requests_used")
   blockedUntil DateTime? @map("blocked_until") @db.Timestamptz(6)
 
   @@id([day, provider])
