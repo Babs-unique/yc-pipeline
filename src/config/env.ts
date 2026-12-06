@@ -1,5 +1,6 @@
 import { z } from "zod";
 import cron from "node-cron";
+import { DEFAULT_FEEDS } from "./constants.js";
 
 const positiveInt = (fallback: number) => z.coerce.number().int().positive().default(fallback);
 const optionalApiKey = z.preprocess(
@@ -28,6 +29,16 @@ const envSchema = z
           .filter(Boolean),
       )
       .pipe(z.array(z.string().regex(/^-?\d+$/, "must contain numeric chat IDs")).min(1)),
+    FEED_URLS: z
+      .string()
+      .default(DEFAULT_FEEDS.join(","))
+      .transform((value) =>
+        value
+          .split(",")
+          .map((url) => url.trim())
+          .filter(Boolean),
+      )
+      .pipe(z.array(z.string().url("must be a valid feed URL")).min(1)),
     POLL_CRON: z
       .string()
       .min(1)

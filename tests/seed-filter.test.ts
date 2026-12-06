@@ -14,6 +14,7 @@ describe("seed funding filter", () => {
 
   it("boosts stack and remote-friendly signals", () => {
     expect(scoreSeedNews({ contentSnippet: "Remote team builds React dev tools" })).toBe("⭐");
+    expect(scoreSeedNews({ title: "Web3 infrastructure startup raises a seed round" })).toBe("⭐");
     expect(scoreSeedNews({ title: "Local hardware company" })).toBe("");
   });
 });

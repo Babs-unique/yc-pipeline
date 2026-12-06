@@ -7,7 +7,8 @@ The object must contain: is_seed_round (boolean; only seed, pre-seed, or seed ex
 company (string|null), domain (string|null; only if explicit), amount (string|null),
 round_type (string|null), investors (string[]), founders ({name:string,title:string|null}[]),
 what_it_does (string|null, at most 15 words), hiring_signal (string|null),
-remote_friendly (boolean|null), tech_hints (string[]).`;
+remote_friendly (boolean|null), tech_hints (string[]; include explicit crypto, Web3,
+blockchain, or DeFi signals when present).`;
 
 export function formatArticle(item: FeedItem): string {
   const body = stripMarkup(

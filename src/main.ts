@@ -43,6 +43,7 @@ async function main(): Promise<void> {
     notifier,
     logger,
     pollState,
+    config.FEED_URLS,
   );
   const cleanupJob = new CleanupJob(config, repository, logger);
   const scheduler = new JobScheduler(config, pollJob, cleanupJob, logger);

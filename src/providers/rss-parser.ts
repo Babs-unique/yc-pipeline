@@ -9,10 +9,18 @@ export class RssFeedSource implements FeedSource {
 
   async fetch(url: string): Promise<FeedDocument> {
     const response = await fetchWithRetry(url, {
-      headers: { "User-Agent": "seedwatch/1.0 (+RSS monitor)" },
+      headers: {
+        Accept: "application/rss+xml, application/atom+xml, application/xml, text/xml;q=0.9",
+        "User-Agent": "Seedwatch/1.0 (RSS feed polling)",
+      },
       timeoutMs: DEFAULT_FEED_TIMEOUT_MS,
       attempts: DEFAULT_HTTP_ATTEMPTS,
     });
+    if (response.status === 403) {
+      throw new Error(
+        "Feed returned HTTP 403: the publisher denied this request; use another published feed URL",
+      );
+    }
     if (!response.ok) throw new Error(`Feed returned HTTP ${response.status}`);
     const parsed = await this.parser.parseString(await response.text());
     return {

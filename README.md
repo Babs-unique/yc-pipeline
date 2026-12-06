@@ -60,6 +60,7 @@ The production image contains the generated Prisma client needed by the app, but
 | `APOLLO_API_KEY`               |         Yes | —                       | Scoped Apollo API key with access to `api/v1/people/match`    |
 | `TELEGRAM_BOT_TOKEN`           |         Yes | —                       | Token created with @BotFather                                 |
 | `TELEGRAM_ALLOWED_CHAT_IDS`    |         Yes | —                       | Comma-separated numeric chat IDs; all other chats are ignored |
+| `FEED_URLS`                    |          No | Built-in source list    | Comma-separated RSS/Atom feed URLs                            |
 | `POLL_CRON`                    |          No | `*/10 * * * *`          | Feed polling schedule                                         |
 | `MAX_APOLLO_LOOKUPS_PER_DAY`   |          No | `10`                    | Persistent per-UTC-day cap on Apollo enrichment requests      |
 | `CLEANUP_BATCH_SIZE`           |          No | `500`                   | Maximum rows removed per database delete                      |
@@ -81,6 +82,16 @@ Groq offers a **$0 Free plan** for building and testing, with rate limits; see i
 Apollo integration follows the official [authentication guide](https://docs.apollo.io/reference/authentication) and [People Enrichment API](https://docs.apollo.io/reference/people-enrichment). Create a scoped API key with access to the people enrichment endpoint (`api/v1/people/match`). Apollo notes that free-account API access can have eligibility requirements. The adapter sends the founder's name with the extracted company domain when available, otherwise the company name. It uses `x-api-key` and explicitly disables phone and personal-email reveals.
 
 The configured daily cap limits **API lookup requests**, not Apollo credits. Apollo documents people enrichment as consuming 1–9 credits per person when qualifying data is returned (without waterfall enrichment); a returned mobile number can add 8 credits. Seedwatch never requests phone data or enables waterfall. Check [Apollo pricing and credits](https://docs.apollo.io/docs/api-pricing) and your own plan because credit rules vary. `/stats` reports lookup requests, not credits actually charged. Existing Hunter usage rows remain historical and are not counted against the Apollo cap. Apollo `429` responses are deferred using the documented `Retry-After` header (or its documented retry suggestion); `403` responses are logged with a reminder to check key scope/plan.
+
+## Feed sources and HTTP 403s
+
+The `403 Forbidden` errors in the Render logs came from the FinSMEs and EU-Startups feed servers. That is an upstream publisher denial, not a Neon/Supabase, database-password, or Seedwatch authentication error. The endpoints also returned 403 during source research on 2026-12-06. Changing the User-Agent to pretend to be a browser would not be an appropriate or reliable fix; those two feeds have been removed from the default list. A 403 is reported with a source-specific explanation and is not retried, while other feeds continue polling.
+
+The default list now includes the [TechCrunch Venture RSS](https://techcrunch.com/category/venture/feed/), [Crunchbase News RSS](https://news.crunchbase.com/feed/), [Tech.eu RSS](https://tech.eu/feed/), [Sifted RSS](https://sifted.eu/feed), [TechCabal RSS](https://techcabal.com/feed/), [YC Blog RSS](https://www.ycombinator.com/blog/feed), and crypto/Web3 news RSS from [CoinDesk](https://www.coindesk.com/arc/outboundfeeds/rss/), [Cointelegraph](https://cointelegraph.com/rss), [Decrypt](https://decrypt.co/feed), [The Block](https://www.theblock.co/rss.xml), and [Blockworks](https://blockworks.com/feed). The latter crypto outlets cover a broad mix of industry news; the same seed/pre-seed funding filter is applied to every feed, with crypto, Web3, blockchain, and DeFi included as relevance signals. These endpoints returned RSS/Atom XML during research, but feed access can differ from Render's network and change over time.
+
+YC's official public [company directory](https://www.ycombinator.com/companies) lists YC-backed companies, while its [blog feed](https://www.ycombinator.com/blog/feed) is an actual RSS source. The directory is not a recent funding-news feed and no public directory API/feed was identified, so Seedwatch does not scrape its internal search service. The YC blog feed may contain founder and hiring stories, but it is not dedicated to funding announcements.
+
+Set `FEED_URLS` in Render to a comma-separated list of feed URLs to customize the sources. Start with one or two sources, check `/stats` and the feed-failure alerts after deployment, then add more. A feed's first successful poll seeds its current items rather than sending old articles. Google News RSS was evaluated but not included: its feed response restricts use to personal, non-commercial feed readers and expressly prohibits other use.
 
 ## Telegram
 

@@ -2,10 +2,14 @@ export const DEFAULT_FEEDS = [
   "https://techcrunch.com/category/venture/feed/",
   "https://news.crunchbase.com/feed/",
   "https://tech.eu/feed/",
-  "https://www.eu-startups.com/feed/",
-  "https://www.finsmes.com/feed",
-  "https://techcabal.com/feed/",
   "https://sifted.eu/feed",
+  "https://techcabal.com/feed/",
+  "https://www.ycombinator.com/blog/feed",
+  "https://www.coindesk.com/arc/outboundfeeds/rss/",
+  "https://cointelegraph.com/rss",
+  "https://decrypt.co/feed",
+  "https://www.theblock.co/rss.xml",
+  "https://blockworks.com/feed",
 ] as const;
 
 export const COMPANY_DEDUPE_DAYS = 14;
