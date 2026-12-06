@@ -4,6 +4,8 @@ export const DEFAULT_FEEDS = [
   "https://tech.eu/feed/",
   "https://sifted.eu/feed",
   "https://techcabal.com/feed/",
+  "https://www.startupdaily.net/topic/funding/feed/",
+  "https://www.uktech.news/funding/feed",
   "https://www.ycombinator.com/blog/feed",
   "https://www.coindesk.com/arc/outboundfeeds/rss/",
   "https://cointelegraph.com/rss",
