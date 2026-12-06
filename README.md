@@ -24,18 +24,17 @@ External APIs are behind provider interfaces. The composition root in `src/main.
 
 ## Local setup
 
-Requirements: Node.js 20+ (Docker uses Node 22), npm, and Docker Compose or a reachable PostgreSQL instance.
+Requirements: Node.js 20+, npm, and a reachable PostgreSQL database (for example, Supabase or Neon).
 
 ```sh
 npm ci
 cp .env.example .env
-docker compose up -d postgres
 npm run db:generate
 npm run db:migrate
 npm run dev
 ```
 
-For local Postgres, the two URLs can be the same. For Supabase/Neon, use the pooled URL for `DATABASE_URL` and direct (non-pooled) URL for `DIRECT_URL`; migrations use the direct URL. The schema is provider-neutral PostgreSQL.
+Set `DATABASE_URL` and `DIRECT_URL` in `.env` to your PostgreSQL connection strings. The Prisma schema is provider-neutral PostgreSQL.
 
 Production build and worker:
 
@@ -45,7 +44,7 @@ npm start
 ```
 
 The worker exposes `GET /health` on `PORT` (default 3000); it returns 503 when the database check fails. Migrations are not automatically run at worker startup; run `npm run db:migrate` as a deployment step.
-The production image omits the Prisma CLI; run migrations from CI or a migration job with the development dependencies installed and `DIRECT_URL` configured.
+The production image contains the generated Prisma client needed by the app, but no database server, Prisma CLI, or migration files. Run migrations from your development machine, CI, or a migration job with the development dependencies installed and `DIRECT_URL` configured.
 
 ## Environment
 
