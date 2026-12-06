@@ -1,8 +1,10 @@
 import { parseEnv } from "./config/env.js";
-import { AnthropicLeadExtractor } from "./providers/anthropic-extractor.js";
+import { createLeadExtractor } from "./providers/fallback-lead-extractor.js";
 
 const config = parseEnv(process.env);
-const extractor = new AnthropicLeadExtractor(config);
+const extractor = createLeadExtractor(config, {
+  warn: (fields, message) => console.warn(message, fields),
+});
 const article = {
   title: "Acme Labs raises $3M seed round to build AI invoicing for freelancers",
   link: "https://example.com/acme-seed",

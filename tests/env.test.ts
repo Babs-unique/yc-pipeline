@@ -1,0 +1,32 @@
+import { describe, expect, it } from "vitest";
+import { parseEnv } from "../src/config/env.js";
+
+const requiredEnv: NodeJS.ProcessEnv = {
+  DATABASE_URL: "postgresql://user:pass@localhost:5432/seedwatch",
+  DIRECT_URL: "postgresql://user:pass@localhost:5432/seedwatch",
+  APOLLO_API_KEY: "test-apollo-key",
+  TELEGRAM_BOT_TOKEN: "test-telegram-token",
+  TELEGRAM_ALLOWED_CHAT_IDS: "12345",
+};
+
+describe("LLM environment configuration", () => {
+  it("allows Gemini without an Anthropic key and supplies its model default", () => {
+    const config = parseEnv({ ...requiredEnv, GEMINI_API_KEY: "test-gemini-key" });
+
+    expect(config.GEMINI_MODEL).toBe("gemini-3.5-flash-lite");
+    expect(config.LEAD_EXTRACTOR_PRIMARY).toBe("gemini");
+  });
+
+  it("allows Groq as the only configured extractor", () => {
+    const config = parseEnv({ ...requiredEnv, GROQ_API_KEY: "test-groq-key" });
+
+    expect(config.GROQ_MODEL).toBe("openai/gpt-oss-20b");
+    expect(config.GROQ_API_KEY).toBe("test-groq-key");
+  });
+
+  it("requires at least one Gemini or Groq API key", () => {
+    expect(() => parseEnv(requiredEnv)).toThrow(
+      "Configure at least one of GEMINI_API_KEY or GROQ_API_KEY",
+    );
+  });
+});

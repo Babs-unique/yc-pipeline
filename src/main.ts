@@ -2,7 +2,7 @@ import { parseEnv } from "./config/env.js";
 import { createDatabaseClient } from "./db/client.js";
 import { SeedwatchRepository } from "./db/repository.js";
 import { createLogger } from "./lib/logger.js";
-import { AnthropicLeadExtractor } from "./providers/anthropic-extractor.js";
+import { createLeadExtractor } from "./providers/fallback-lead-extractor.js";
 import { ApolloEmailProvider } from "./providers/apollo-email-provider.js";
 import { RssFeedSource } from "./providers/rss-parser.js";
 import { TelegramBot } from "./bot/telegram-bot.js";
@@ -37,7 +37,7 @@ async function main(): Promise<void> {
   const pollJob = new FeedPollJob(
     config,
     new RssFeedSource(),
-    new AnthropicLeadExtractor(config),
+    createLeadExtractor(config, logger),
     new ApolloEmailProvider(config, repository, logger),
     repository,
     notifier,

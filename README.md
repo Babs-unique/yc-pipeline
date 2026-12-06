@@ -8,7 +8,7 @@ Seedwatch watches startup-news RSS feeds for new seed and pre-seed announcements
 flowchart LR
   RSS[RSS feeds] --> Poll[Feed poll job]
   Poll --> Filter[Seed filter and URL dedupe]
-  Filter --> Extract[Anthropic extractor]
+  Filter --> Extract[Gemini primary / Groq fallback]
   Extract --> Enrich[Apollo people enrichment + DNS pattern fallback]
   Enrich --> Repo[Prisma repositories]
   Repo --> DB[(Postgres: Supabase or Neon)]
@@ -49,28 +49,35 @@ The production image omits the Prisma CLI; run migrations from CI or a migration
 
 ## Environment
 
-| Variable                       | Required | Default                   | Description                                                   |
-| ------------------------------ | -------: | ------------------------- | ------------------------------------------------------------- |
-| `DATABASE_URL`                 |      Yes | —                         | PostgreSQL pooled/runtime connection string                   |
-| `DIRECT_URL`                   |      Yes | —                         | Direct PostgreSQL URL used by Prisma migrations               |
-| `ANTHROPIC_API_KEY`            |      Yes | —                         | Article fact extraction                                       |
-| `ANTHROPIC_MODEL`              |       No | `claude-3-5-haiku-latest` | Anthropic model name                                          |
-| `APOLLO_API_KEY`               |      Yes | —                         | Scoped Apollo API key with access to `api/v1/people/match`    |
-| `TELEGRAM_BOT_TOKEN`           |      Yes | —                         | Token created with @BotFather                                 |
-| `TELEGRAM_ALLOWED_CHAT_IDS`    |      Yes | —                         | Comma-separated numeric chat IDs; all other chats are ignored |
-| `POLL_CRON`                    |       No | `*/10 * * * *`            | Feed polling schedule                                         |
-| `MAX_APOLLO_LOOKUPS_PER_DAY`   |       No | `10`                      | Persistent per-UTC-day cap on Apollo enrichment requests      |
-| `CLEANUP_BATCH_SIZE`           |       No | `500`                     | Maximum rows removed per database delete                      |
-| `NEW_LEAD_RETENTION_DAYS`      |       No | `45`                      | Retention for untouched `new` leads                           |
-| `SKIPPED_LEAD_RETENTION_DAYS`  |       No | `14`                      | Retention for skipped leads                                   |
-| `SEEN_RETENTION_DAYS`          |       No | `14`                      | URL dedupe retention                                          |
-| `USAGE_RETENTION_DAYS`         |       No | `60`                      | Enrichment usage retention                                    |
-| `DB_SIZE_LIMIT_MB`             |       No | `450`                     | `/stats` warning threshold is 80% of this limit               |
-| `FEED_FAILURE_ALERT_THRESHOLD` |       No | `3`                       | Alert when a feed reaches this many consecutive failures      |
-| `PORT`                         |       No | `3000`                    | Health endpoint port                                          |
-| `LOG_LEVEL`                    |       No | `info`                    | Pino log level                                                |
+| Variable                       |    Required | Default                 | Description                                                   |
+| ------------------------------ | ----------: | ----------------------- | ------------------------------------------------------------- |
+| `DATABASE_URL`                 |         Yes | —                       | PostgreSQL pooled/runtime connection string                   |
+| `DIRECT_URL`                   |         Yes | —                       | Direct PostgreSQL URL used by Prisma migrations               |
+| `GEMINI_API_KEY`               | Conditional | —                       | Google AI Studio key; configure at least one extraction key   |
+| `GEMINI_MODEL`                 |          No | `gemini-3.5-flash-lite` | Gemini extraction model                                       |
+| `GROQ_API_KEY`                 | Conditional | —                       | Groq key; configure at least one extraction key               |
+| `GROQ_MODEL`                   |          No | `openai/gpt-oss-20b`    | Groq extraction model                                         |
+| `LEAD_EXTRACTOR_PRIMARY`       |          No | `gemini`                | Preferred provider; the other configured provider is fallback |
+| `APOLLO_API_KEY`               |         Yes | —                       | Scoped Apollo API key with access to `api/v1/people/match`    |
+| `TELEGRAM_BOT_TOKEN`           |         Yes | —                       | Token created with @BotFather                                 |
+| `TELEGRAM_ALLOWED_CHAT_IDS`    |         Yes | —                       | Comma-separated numeric chat IDs; all other chats are ignored |
+| `POLL_CRON`                    |          No | `*/10 * * * *`          | Feed polling schedule                                         |
+| `MAX_APOLLO_LOOKUPS_PER_DAY`   |          No | `10`                    | Persistent per-UTC-day cap on Apollo enrichment requests      |
+| `CLEANUP_BATCH_SIZE`           |          No | `500`                   | Maximum rows removed per database delete                      |
+| `NEW_LEAD_RETENTION_DAYS`      |          No | `45`                    | Retention for untouched `new` leads                           |
+| `SKIPPED_LEAD_RETENTION_DAYS`  |          No | `14`                    | Retention for skipped leads                                   |
+| `SEEN_RETENTION_DAYS`          |          No | `14`                    | URL dedupe retention                                          |
+| `USAGE_RETENTION_DAYS`         |          No | `60`                    | Enrichment usage retention                                    |
+| `DB_SIZE_LIMIT_MB`             |          No | `450`                   | `/stats` warning threshold is 80% of this limit               |
+| `FEED_FAILURE_ALERT_THRESHOLD` |          No | `3`                     | Alert when a feed reaches this many consecutive failures      |
+| `PORT`                         |          No | `3000`                  | Health endpoint port                                          |
+| `LOG_LEVEL`                    |          No | `info`                  | Pino log level                                                |
 
-Configuration is validated with Zod before startup. Do not commit `.env` or put secrets in container images.
+Configuration is validated with Zod before startup. At least one of `GEMINI_API_KEY` or `GROQ_API_KEY` is required. When both are configured, Gemini is tried first by default and Groq is used if Gemini fails; set `LEAD_EXTRACTOR_PRIMARY=groq` to reverse the order. The fallback runs only for providers whose keys are configured. Anthropic is no longer used. Do not commit `.env` or put secrets in container images.
+
+The extractor uses Google's official [Gemini API `generateContent` endpoint](https://ai.google.dev/api/generate-content) with JSON response mode, and Groq's official [OpenAI-compatible Chat Completions endpoint](https://console.groq.com/docs/api-reference#chat-create) with JSON object mode. Default Gemini model `gemini-3.5-flash-lite` currently lists free input/output tokens on the [Gemini pricing page](https://ai.google.dev/gemini-api/docs/pricing); free-tier quotas and model access can change, so check Google AI Studio. Google's free tier states submitted content may be used to improve its products.
+
+Groq offers a **$0 Free plan** for building and testing, with rate limits; see its [plan details](https://console.groq.com/settings/billing/plans) and [current limits](https://console.groq.com/docs/rate-limits). The Developer plan is pay-per-token and the default Groq model has published token prices. To avoid charges, stay on Groq's Free plan and do not enable paid billing; when a provider reaches its free quota the other configured provider is tried, and extraction fails clearly if both are unavailable. Seedwatch does not switch plans or enable billing.
 
 Apollo integration follows the official [authentication guide](https://docs.apollo.io/reference/authentication) and [People Enrichment API](https://docs.apollo.io/reference/people-enrichment). Create a scoped API key with access to the people enrichment endpoint (`api/v1/people/match`). Apollo notes that free-account API access can have eligibility requirements. The adapter sends the founder's name with the extracted company domain when available, otherwise the company name. It uses `x-api-key` and explicitly disables phone and personal-email reveals.
 
@@ -84,7 +91,7 @@ Lead cards offer **Contacted**, **Replied**, **Skip**, and **Copy emails**. “C
 
 ## Sample article
 
-`npm run sample` calls the configured Anthropic extractor on a fixed sample article and prints normalized facts. It does not save a lead, call Apollo, or send a Telegram message. The Anthropic API call may consume API usage.
+`npm run sample` calls the configured Gemini/Groq extractor on a fixed sample article and prints normalized facts. It does not save a lead, call Apollo, or send a Telegram message. Provider quotas may apply.
 
 ## Add a feed or provider
 
@@ -110,7 +117,7 @@ npm test
 npm run format:check
 ```
 
-GitHub Actions runs typecheck, lint, and tests. Tests mock external providers and cover the seed filter, dedupe boundaries, extractor normalization, Apollo enrichment/fallback behavior, and cleanup retention.
+GitHub Actions runs typecheck, lint, and tests. Tests mock external providers and cover the seed filter, dedupe boundaries, extractor normalization and provider fallback, Apollo enrichment/fallback behavior, and cleanup retention.
 
 ## Known gaps and next features
 
