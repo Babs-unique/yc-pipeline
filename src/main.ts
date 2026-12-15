@@ -5,6 +5,11 @@ import { createLogger } from "./lib/logger.js";
 import { createLeadExtractor } from "./providers/fallback-lead-extractor.js";
 import { ApolloEmailProvider } from "./providers/apollo-email-provider.js";
 import { RssFeedSource } from "./providers/rss-parser.js";
+import { CompositeFeedSource } from "./providers/composite-feed-source.js";
+import { YcOssSource } from "./providers/yc-oss-source.js";
+import { SecEdgarSource, SEC_FORM_D_URL } from "./providers/sec-edgar-source.js";
+import { DefiLlamaSource, DEFI_LLAMA_PROTOCOLS_URL } from "./providers/defillama-source.js";
+import { CareersSource } from "./providers/careers-source.js";
 import { TelegramBot } from "./bot/telegram-bot.js";
 import { CleanupJob } from "./jobs/cleanup.js";
 import { FeedPollJob, type PollState } from "./jobs/poll-feeds.js";
@@ -34,16 +39,28 @@ async function main(): Promise<void> {
     pollState,
     logger,
   );
+  const sourceUrls = [
+    ...config.FEED_URLS,
+    ...(config.SEC_ENABLED ? [SEC_FORM_D_URL] : []),
+    ...(config.DEFI_LLAMA_ENABLED ? [DEFI_LLAMA_PROTOCOLS_URL] : []),
+    ...(config.CAREERS_URLS ?? []),
+  ];
   const pollJob = new FeedPollJob(
     config,
-    new RssFeedSource(),
+    new CompositeFeedSource([
+      new YcOssSource(),
+      new SecEdgarSource(config),
+      new DefiLlamaSource(config),
+      new CareersSource(config),
+      new RssFeedSource(),
+    ]),
     createLeadExtractor(config, logger),
     new ApolloEmailProvider(config, repository, logger),
     repository,
     notifier,
     logger,
     pollState,
-    config.FEED_URLS,
+    sourceUrls,
   );
   const cleanupJob = new CleanupJob(config, repository, logger);
   const scheduler = new JobScheduler(config, pollJob, cleanupJob, logger);

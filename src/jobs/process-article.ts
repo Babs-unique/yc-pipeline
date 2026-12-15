@@ -2,6 +2,7 @@ import type { FeedItem } from "../core/types.js";
 import { scoreSeedNews } from "../core/seed-filter.js";
 import type { LeadProcessingStore } from "../db/ports.js";
 import type { EmailProvider, LeadExtractor, Notifier } from "../providers/interfaces.js";
+import { createHash } from "node:crypto";
 
 export async function processArticle(
   item: FeedItem,
@@ -22,11 +23,19 @@ export async function processArticle(
   }
   const enriched = await dependencies.emailProvider.enrich(lead);
   const saved = await dependencies.repository.saveLead({
+    kind: "funding",
+    batch: null,
     lead: { ...lead, domain: enriched.domain ?? lead.domain },
     contacts: enriched.contacts,
     sourceUrl,
     sourceName,
     score: scoreSeedNews(item),
+    provenance: {
+      provider: sourceName,
+      externalId: sourceUrl,
+      contentHash: createHash("sha256").update(`funding:${sourceUrl}`).digest("hex"),
+      payload: item,
+    },
   });
   await dependencies.repository.markSeen(sourceUrl, sourceName);
   if (!saved.notification) return false;

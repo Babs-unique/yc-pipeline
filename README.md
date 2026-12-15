@@ -6,7 +6,7 @@ Seedwatch watches startup-news RSS feeds for new seed and pre-seed announcements
 
 ```mermaid
 flowchart LR
-  RSS[RSS feeds] --> Poll[Feed poll job]
+  Sources[Source adapters: YC OSS JSON + RSS feeds] --> Poll[Feed poll job]
   Poll --> Filter[Seed filter and URL dedupe]
   Filter --> Extract[Gemini primary / Groq fallback]
   Extract --> Enrich[Apollo people enrichment + DNS pattern fallback]
@@ -57,10 +57,17 @@ The production image contains the generated Prisma client needed by the app, but
 | `GROQ_API_KEY`                 | Conditional | —                       | Groq key; configure at least one extraction key               |
 | `GROQ_MODEL`                   |          No | `openai/gpt-oss-20b`    | Groq extraction model                                         |
 | `LEAD_EXTRACTOR_PRIMARY`       |          No | `gemini`                | Preferred provider; the other configured provider is fallback |
-| `APOLLO_API_KEY`               |         Yes | —                       | Scoped Apollo API key with access to `api/v1/people/match`    |
+| `APOLLO_API_KEY`               |          No | —                       | Optional scoped Apollo key for `api/v1/people/match`          |
 | `TELEGRAM_BOT_TOKEN`           |         Yes | —                       | Token created with @BotFather                                 |
 | `TELEGRAM_ALLOWED_CHAT_IDS`    |         Yes | —                       | Comma-separated numeric chat IDs; all other chats are ignored |
 | `FEED_URLS`                    |          No | Built-in source list    | Comma-separated RSS/Atom feed URLs                            |
+| `SEC_ENABLED`                  |          No | `true`                  | Enable public SEC EDGAR Form D supporting signals             |
+| `SEC_USER_AGENT`               |          No | Registered UA string    | SEC requires a descriptive User-Agent with contact            |
+| `DEFI_LLAMA_ENABLED`           |          No | `true`                  | Enable public DefiLlama protocol discovery                    |
+| `CAREERS_URLS`                 |          No | —                       | Lever, Greenhouse or Ashby public careers API URLs            |
+| `SOURCE_REQUEST_TIMEOUT_MS`    |          No | `15000`                 | Per-source request timeout                                    |
+| `SOURCE_MIN_INTERVAL_MS`       |          No | `1000`                  | Minimum source request interval                               |
+| `SOURCE_MAX_CONCURRENT`        |          No | `3`                     | Maximum concurrent source jobs                                |
 | `POLL_CRON`                    |          No | `*/10 * * * *`          | Feed polling schedule                                         |
 | `MAX_APOLLO_LOOKUPS_PER_DAY`   |          No | `10`                    | Persistent per-UTC-day cap on Apollo enrichment requests      |
 | `CLEANUP_BATCH_SIZE`           |          No | `500`                   | Maximum rows removed per database delete                      |
@@ -87,9 +94,9 @@ The configured daily cap limits **API lookup requests**, not Apollo credits. Apo
 
 The `403 Forbidden` errors in the Render logs came from the FinSMEs and EU-Startups feed servers. That is an upstream publisher denial, not a Neon/Supabase, database-password, or Seedwatch authentication error. The endpoints also returned 403 during source research on 2026-12-06. Changing the User-Agent to pretend to be a browser would not be an appropriate or reliable fix; those two feeds have been removed from the default list. A 403 is reported with a source-specific explanation and is not retried, while other feeds continue polling.
 
-The default list now includes the [TechCrunch Venture RSS](https://techcrunch.com/category/venture/feed/), [Crunchbase News RSS](https://news.crunchbase.com/feed/), [Tech.eu RSS](https://tech.eu/feed/), [Sifted RSS](https://sifted.eu/feed), [TechCabal RSS](https://techcabal.com/feed/), the funding-specific [Startup Daily RSS](https://www.startupdaily.net/topic/funding/feed/) (Australia/New Zealand) and [UKTN Funding RSS](https://www.uktech.news/funding/feed) (UK), [YC Blog RSS](https://www.ycombinator.com/blog/feed), and crypto/Web3 news RSS from [CoinDesk](https://www.coindesk.com/arc/outboundfeeds/rss/), [Cointelegraph](https://cointelegraph.com/rss), [Decrypt](https://decrypt.co/feed), [The Block](https://www.theblock.co/rss.xml), and [Blockworks](https://blockworks.com/feed). The latter crypto outlets cover a broad mix of industry news; the same seed/pre-seed funding filter is applied to every feed, with crypto, Web3, blockchain, and DeFi included as relevance signals. These endpoints returned RSS/Atom XML during research, but feed access can differ from Render's network and change over time.
+The default list now includes the public [YC OSS API](https://github.com/yc-oss/api) daily company-change dataset, the [TechCrunch Venture RSS](https://techcrunch.com/category/venture/feed/), [Crunchbase News RSS](https://news.crunchbase.com/feed/), [Tech.eu RSS](https://tech.eu/feed/), [Sifted RSS](https://sifted.eu/feed), [TechCabal RSS](https://techcabal.com/feed/), the funding-specific [Startup Daily RSS](https://www.startupdaily.net/topic/funding/feed/) (Australia/New Zealand) and [UKTN Funding RSS](https://www.uktech.news/funding/feed), [YC Blog RSS](https://www.ycombinator.com/blog/feed), and crypto/Web3 news RSS from [CoinDesk](https://www.coindesk.com/arc/outboundfeeds/rss/), [Cointelegraph](https://cointelegraph.com/rss), [Decrypt](https://decrypt.co/feed), [The Block](https://www.theblock.co/rss.xml), and [Blockworks](https://blockworks.com/feed). YC additions are stored as `yc_company` discoveries with their batch, not mislabeled as funding rounds; they bypass article extraction and contact enrichment because the dataset does not provide round or founder data. RSS funding articles continue through the existing seed filter, AI extraction, optional Apollo enrichment, deduplication, and Telegram notification flow. The crypto outlets cover a broad mix of industry news; the same seed/pre-seed funding filter is applied to them, with crypto, Web3, blockchain, and DeFi included as relevance signals. Feed access can differ from Render's network and change over time.
 
-YC's official public [company directory](https://www.ycombinator.com/companies) lists YC-backed companies, while its [blog feed](https://www.ycombinator.com/blog/feed) is an actual RSS source. The directory is not a recent funding-news feed and no public directory API/feed was identified, so Seedwatch does not scrape its internal search service. The YC blog feed may contain founder and hiring stories, but it is not dedicated to funding announcements.
+YC's public company directory is available through the community-maintained [YC OSS API](https://github.com/yc-oss/api). Seedwatch consumes the daily additions endpoint, not YC's internal search service. Company profiles are a separate discovery type, not evidence of a recent financing event. The YC blog feed may contain founder and hiring stories, but it is not dedicated to funding announcements.
 
 The platforms you mentioned are not equivalent funding sources. [DefiLlama Raises](https://defillama.com/raises) is a strong, structured crypto-round database, but its official API documentation identifies the Raises API as Pro-only; DefiLlama documents its Pro API at **$300/month**. [CryptoRank's Funding Rounds Feed](https://docs.cryptorank.io/api-reference/funding-rounds/funding-rounds-feed) is also directly relevant, but requires its Pro plan (**$475/month** in the published plan table). I have not added either paid API or enabled any subscription. [CoinGecko's News API](https://docs.coingecko.com/reference/news) is crypto news rather than a funding-round database and is restricted to Analyst plans and above. Coinbase's [blog](https://www.coinbase.com/blog) is primarily Coinbase's own product/company announcements, not a broad startup-round feed. CoinMarketCap's [headlines page](https://coinmarketcap.com/headlines/news/) aggregates broad crypto headlines; I did not find a funding-specific public feed there suitable for this poller. Funding-specific RSS sources are preferred here because they fit the existing no-API-key feed adapter.
 
@@ -107,8 +114,8 @@ Lead cards offer **Contacted**, **Replied**, **Skip**, and **Copy emails**. “C
 
 ## Add a feed or provider
 
-- Add RSS URLs to `DEFAULT_FEEDS` in `src/config/constants.ts`; feed retrieval has a per-request timeout and retry/backoff, and each feed is isolated from other failures.
-- Implement `FeedSource`, `LeadExtractor`, `EmailProvider`, or `Notifier` from `src/providers/interfaces.ts`, then wire it in `src/main.ts`.
+- Add RSS URLs to `DEFAULT_FEEDS` in `src/config/constants.ts`; feed retrieval has a per-request timeout and retry/backoff, and each source is isolated from other failures.
+- Implement `FeedSourceAdapter`, `LeadExtractor`, `EmailProvider`, or `Notifier` from `src/providers/interfaces.ts`, then wire the adapter into the composite source in `src/main.ts`.
 - Keep provider-specific HTTP, response parsing, and error handling inside that adapter; test fallback/business rules as pure functions.
 
 ## Data retention and behavior

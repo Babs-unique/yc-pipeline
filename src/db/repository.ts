@@ -30,6 +30,8 @@ function toSummary(
 ): LeadSummary {
   return {
     id: lead.id,
+    kind: lead.kind,
+    batch: lead.batch,
     company: lead.company.name,
     amount: lead.amount,
     roundType: lead.roundType,
@@ -41,6 +43,8 @@ function toSummary(
     sourceUrl: lead.sourceUrl,
     contacts: lead.contacts.map(toContact),
     createdAt: lead.createdAt,
+    industry: lead.company.industry,
+    location: lead.company.location,
   };
 }
 
@@ -71,69 +75,107 @@ export class SeedwatchRepository implements SeedwatchStore {
     if (!normalizedName) return { duplicate: false, notification: null };
     const dedupeSince = new Date(now.getTime() - COMPANY_DEDUPE_DAYS * 24 * 60 * 60 * 1000);
 
-    return this.db.$transaction(async (tx) => {
-      const lockKeys = [normalizedName, ...(domain ? [`domain:${domain}`] : [])].sort();
-      for (const lockKey of lockKeys) {
-        await tx.$queryRaw<Array<{ pg_advisory_xact_lock: null }>>`
-          SELECT pg_advisory_xact_lock(hashtext(${lockKey}))
-        `;
-      }
-      const company = await tx.company.findFirst({
-        where: {
-          OR: [{ normalizedName }, ...(domain ? [{ domain }] : [])],
-        },
-      });
-      const resolvedCompany = company
-        ? await tx.company.update({
-            where: { id: company.id },
-            data: {
-              name: company.name || name,
-              ...(company.domain === null && domain ? { domain } : {}),
-            },
-          })
-        : await tx.company.create({ data: { name, normalizedName, domain } });
+    return this.db.$transaction(
+      async (tx) => {
+        const lockKeys = [normalizedName, ...(domain ? [`domain:${domain}`] : [])].sort();
+        for (const lockKey of lockKeys) {
+          await tx.$queryRaw<Array<{ locked: number }>>`
+            WITH advisory_lock AS MATERIALIZED (
+              SELECT pg_advisory_xact_lock(hashtext(${lockKey}))
+            )
+            SELECT 1 AS locked FROM advisory_lock
+          `;
+        }
+        const company = await tx.company.findFirst({
+          where: {
+            OR: [{ normalizedName }, ...(domain ? [{ domain }] : [])],
+          },
+        });
+        const resolvedCompany = company
+          ? await tx.company.update({
+              where: { id: company.id },
+              data: {
+                name: company.name || name,
+                ...(company.domain === null && domain ? { domain } : {}),
+                ...(input.lead.website ? { website: input.lead.website } : {}),
+                ...(input.lead.industry ? { industry: input.lead.industry } : {}),
+                ...(input.lead.location ? { location: input.lead.location } : {}),
+                ...(input.lead.providerId ? { providerId: input.lead.providerId } : {}),
+              },
+            })
+          : await tx.company.create({
+              data: {
+                name,
+                normalizedName,
+                domain,
+                website: input.lead.website ?? null,
+                industry: input.lead.industry ?? null,
+                location: input.lead.location ?? null,
+                providerId: input.lead.providerId ?? null,
+              },
+            });
 
-      const recent = await tx.lead.findFirst({
-        where: { companyId: resolvedCompany.id, createdAt: { gte: dedupeSince } },
-        select: { id: true },
-      });
-      if (recent) return { duplicate: true, notification: null };
+        const recent = await tx.lead.findFirst({
+          where: { companyId: resolvedCompany.id, createdAt: { gte: dedupeSince } },
+          select: { id: true },
+        });
+        if (recent) return { duplicate: true, notification: null };
 
-      const lead = await tx.lead.create({
-        data: {
-          companyId: resolvedCompany.id,
-          amount: input.lead.amount,
-          roundType: input.lead.roundType,
-          whatItDoes: input.lead.whatItDoes,
-          investors: input.lead.investors,
-          hiringSignal: input.lead.hiringSignal,
-          remoteFriendly: input.lead.remoteFriendly,
-          techHints: input.lead.techHints,
-          sourceUrl: input.sourceUrl,
-          sourceName: input.sourceName,
-          createdAt: now,
-          contacts: {
-            createMany: {
-              data: input.contacts.map((contact) => ({
-                name: contact.name,
-                title: contact.title,
-                email: contact.email.trim().toLowerCase(),
-                emailStatus: contact.status,
-                score: contact.score,
-                source: contact.source,
-              })),
-              skipDuplicates: true,
+        const lead = await tx.lead.create({
+          data: {
+            kind: input.kind,
+            batch: input.batch,
+            companyId: resolvedCompany.id,
+            amount: input.lead.amount,
+            roundType: input.lead.roundType,
+            whatItDoes: input.lead.whatItDoes,
+            investors: input.lead.investors,
+            hiringSignal: input.lead.hiringSignal,
+            remoteFriendly: input.lead.remoteFriendly,
+            techHints: input.lead.techHints,
+            sourceUrl: input.sourceUrl,
+            sourceName: input.sourceName,
+            createdAt: now,
+            contacts: {
+              createMany: {
+                data: input.contacts.map((contact) => ({
+                  name: contact.name,
+                  title: contact.title,
+                  email: contact.email.trim().toLowerCase(),
+                  emailStatus: contact.status,
+                  score: contact.score,
+                  source: contact.source,
+                })),
+                skipDuplicates: true,
+              },
             },
           },
-        },
-        include: { company: true, contacts: true },
-      });
-      const summary = toSummary(lead);
-      return {
-        duplicate: false,
-        notification: { ...summary, score: input.score },
-      };
-    });
+          include: { company: true, contacts: true },
+        });
+        if (input.provenance) {
+          await tx.sourceRecord.createMany({
+            data: [
+              {
+                companyId: resolvedCompany.id,
+                provider: input.provenance.provider,
+                externalId: input.provenance.externalId,
+                sourceUrl: input.sourceUrl,
+                sourceName: input.sourceName,
+                contentHash: input.provenance.contentHash,
+                payload: input.provenance.payload as Prisma.InputJsonValue,
+              },
+            ],
+            skipDuplicates: true,
+          });
+        }
+        const summary = toSummary(lead);
+        return {
+          duplicate: false,
+          notification: { ...summary, score: input.score },
+        };
+      },
+      { timeout: 15_000 },
+    );
   }
 
   async listLeads(kind: "today" | "pending", now = new Date()): Promise<LeadSummary[]> {
@@ -209,8 +251,15 @@ export class SeedwatchRepository implements SeedwatchStore {
         consecutiveFails: 0,
         lastSuccessAt: new Date(),
         lastError: null,
+        errorClass: null,
       },
-      update: { sourceName, consecutiveFails: 0, lastSuccessAt: new Date(), lastError: null },
+      update: {
+        sourceName,
+        consecutiveFails: 0,
+        lastSuccessAt: new Date(),
+        lastError: null,
+        errorClass: null,
+      },
     });
     return previous?.baselineComplete ?? false;
   }
@@ -222,7 +271,12 @@ export class SeedwatchRepository implements SeedwatchStore {
     });
   }
 
-  async recordFeedFailure(url: string, sourceName: string, error: string): Promise<number> {
+  async recordFeedFailure(
+    url: string,
+    sourceName: string,
+    error: string,
+    errorClass = "unknown",
+  ): Promise<number> {
     const existing = await this.db.feedState.findUnique({
       where: { url },
       select: { consecutiveFails: true },
@@ -230,8 +284,21 @@ export class SeedwatchRepository implements SeedwatchStore {
     const consecutiveFails = (existing?.consecutiveFails ?? 0) + 1;
     await this.db.feedState.upsert({
       where: { url },
-      create: { url, sourceName, consecutiveFails, lastFailureAt: new Date(), lastError: error },
-      update: { sourceName, consecutiveFails, lastFailureAt: new Date(), lastError: error },
+      create: {
+        url,
+        sourceName,
+        consecutiveFails,
+        lastFailureAt: new Date(),
+        lastError: error,
+        errorClass,
+      },
+      update: {
+        sourceName,
+        consecutiveFails,
+        lastFailureAt: new Date(),
+        lastError: error,
+        errorClass,
+      },
     });
     return consecutiveFails;
   }

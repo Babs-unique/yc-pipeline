@@ -1,11 +1,23 @@
 import Parser from "rss-parser";
 import { DEFAULT_FEED_TIMEOUT_MS, DEFAULT_HTTP_ATTEMPTS } from "../config/constants.js";
 import type { FeedDocument } from "../core/types.js";
-import type { FeedSource } from "./interfaces.js";
+import type { FeedSourceAdapter } from "./interfaces.js";
 import { fetchWithRetry } from "../lib/http.js";
 
-export class RssFeedSource implements FeedSource {
+export class RssFeedSource implements FeedSourceAdapter {
   private readonly parser = new Parser();
+
+  supports(url: string): boolean {
+    try {
+      const parsed = new URL(url);
+      return (
+        (parsed.protocol === "https:" || parsed.protocol === "http:") &&
+        !(parsed.hostname === "yc-oss.github.io" && parsed.pathname === "/api/changes/latest.json")
+      );
+    } catch {
+      return false;
+    }
+  }
 
   async fetch(url: string): Promise<FeedDocument> {
     const response = await fetchWithRetry(url, {

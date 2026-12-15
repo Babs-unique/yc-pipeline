@@ -15,6 +15,35 @@ enum OutreachStatus {
   skipped
 }
 
+enum LeadKind {
+  funding
+  yc_company
+  startup
+  crypto
+  sec_filing
+  hiring
+}
+
+enum OpportunityKind {
+  actively_hiring
+  potentially_expanding
+  early_relationship
+  insufficient_information
+}
+
+enum NotificationStatus {
+  pending
+  sent
+  failed
+}
+
+enum DraftStatus {
+  draft
+  approved
+  rejected
+  sent
+}
+
 model SeenItem {
   urlHash     String   @id @map("url_hash")
   url         String
@@ -30,14 +59,32 @@ model Company {
   name           String
   domain         String?  @unique
   normalizedName String   @unique @map("normalized_name")
+  website        String?
+  description    String?
+  industry       String?
+  location       String?
+  foundedAt      DateTime? @map("founded_at") @db.Timestamptz(6)
+  ycBatch        String? @map("yc_batch")
+  stage          String?
+  providerId     String? @unique @map("provider_id")
+  lastDiscoveredAt DateTime @default(now()) @map("last_discovered_at") @db.Timestamptz(6)
+  lastUpdatedAt  DateTime @updatedAt @map("last_updated_at") @db.Timestamptz(6)
   createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
   leads          Lead[]
+  sourceRecords  SourceRecord[]
+  fundingEvents  FundingEvent[]
+  hiringOpenings HiringOpening[]
+  opportunityAssessments OpportunityAssessment[]
+  outreachDrafts OutreachDraft[]
+  notificationOutbox NotificationOutbox[]
 
   @@map("companies")
 }
 
 model Lead {
   id             String         @id @default(uuid()) @db.Uuid
+  kind           LeadKind       @default(funding)
+  batch          String?
   companyId      String         @map("company_id") @db.Uuid
   company        Company        @relation(fields: [companyId], references: [id], onDelete: Cascade)
   amount         String?
@@ -59,6 +106,112 @@ model Lead {
   @@index([outreachStatus, createdAt])
   @@index([companyId, createdAt])
   @@map("leads")
+}
+
+model SourceRecord {
+  id             String   @id @default(uuid()) @db.Uuid
+  companyId      String   @map("company_id") @db.Uuid
+  company        Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  provider       String
+  externalId     String?  @map("external_id")
+  sourceUrl      String   @map("source_url")
+  sourceName     String   @map("source_name")
+  contentHash    String   @map("content_hash")
+  payload        Json
+  discoveredAt   DateTime @default(now()) @map("discovered_at") @db.Timestamptz(6)
+  updatedAt      DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@unique([provider, externalId])
+  @@unique([provider, contentHash])
+  @@index([companyId, discoveredAt])
+  @@map("source_records")
+}
+
+model FundingEvent {
+  id             String   @id @default(uuid()) @db.Uuid
+  companyId      String   @map("company_id") @db.Uuid
+  company        Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  stage          String?
+  amount         String?
+  currency       String?
+  announcedAt    DateTime? @map("announced_at") @db.Timestamptz(6)
+  sourceUrl      String   @map("source_url")
+  sourceName     String   @map("source_name")
+  sourceRecordId String?  @map("source_record_id")
+  confirmed      Boolean  @default(false)
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([companyId, announcedAt])
+  @@map("funding_events")
+}
+
+model HiringOpening {
+  id             String   @id @default(uuid()) @db.Uuid
+  companyId      String   @map("company_id") @db.Uuid
+  company        Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  title          String
+  location       String?
+  remote         Boolean  @default(false)
+  url            String
+  source         String
+  sourceExternalId String? @map("source_external_id")
+  openedAt       DateTime? @map("opened_at") @db.Timestamptz(6)
+  closedAt       DateTime? @map("closed_at") @db.Timestamptz(6)
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@unique([source, sourceExternalId])
+  @@index([companyId, closedAt])
+  @@map("hiring_openings")
+}
+
+model OpportunityAssessment {
+  id             String   @id @default(uuid()) @db.Uuid
+  companyId      String   @unique @map("company_id") @db.Uuid
+  company        Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  kind           OpportunityKind
+  score          Int
+  factors        Json
+  evidence       Json
+  explanation    String
+  model          String
+  updatedAt      DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@map("opportunity_assessments")
+}
+
+model OutreachDraft {
+  id             String   @id @default(uuid()) @db.Uuid
+  companyId      String   @map("company_id") @db.Uuid
+  company        Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  intention      String
+  subject        String
+  body           String
+  evidenceUrls   String[] @default([]) @map("evidence_urls")
+  status         DraftStatus @default(draft)
+  model          String
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@index([companyId, status])
+  @@map("outreach_drafts")
+}
+
+model NotificationOutbox {
+  id             String   @id @default(uuid()) @db.Uuid
+  companyId      String   @map("company_id") @db.Uuid
+  company        Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  chatId         String   @map("chat_id")
+  text           String
+  status         NotificationStatus @default(pending)
+  attempts       Int      @default(0)
+  lastError      String?  @map("last_error")
+  availableAt    DateTime @default(now()) @map("available_at") @db.Timestamptz(6)
+  sentAt         DateTime? @map("sent_at") @db.Timestamptz(6)
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([status, availableAt])
+  @@map("notification_outbox")
 }
 
 model Contact {
@@ -96,6 +249,7 @@ model FeedState {
   lastSuccessAt   DateTime? @map("last_success_at") @db.Timestamptz(6)
   lastFailureAt   DateTime? @map("last_failure_at") @db.Timestamptz(6)
   lastError       String?  @map("last_error")
+  errorClass      String?  @map("error_class")
 
   @@map("feed_state")
 }

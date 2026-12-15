@@ -29,8 +29,12 @@ function truncate(text: string, limit = 3900): string {
 
 function leadText(lead: LeadNotification | LeadSummary): string {
   const lines = [
-    `${"score" in lead ? lead.score : ""} ${lead.company} raised ${lead.amount ?? lead.roundType ?? "a seed round"}`.trim(),
+    lead.kind === "yc_company"
+      ? `YC company${lead.batch ? ` · ${lead.batch}` : ""}: ${lead.company}`
+      : `${"score" in lead ? lead.score : ""} ${lead.company} raised ${lead.amount ?? lead.roundType ?? "a seed round"}`.trim(),
     lead.whatItDoes,
+    "industry" in lead && lead.industry ? `Industry: ${lead.industry}` : null,
+    "location" in lead && lead.location ? `Location: ${lead.location}` : null,
     lead.investors.length ? `Investors: ${lead.investors.join(", ")}` : null,
     lead.hiringSignal ? `Hiring hint: ${lead.hiringSignal}` : null,
     lead.remoteFriendly ? "Remote-friendly" : null,
@@ -83,7 +87,68 @@ export class TelegramBot implements Notifier {
     });
 
     this.bot.command("start", async (ctx) => {
-      await ctx.reply("Seedwatch is running. Use /today, /pending, /stats, /pause, or /resume.");
+      await ctx.reply(
+        "YC Pipeline is running. Use /discover, /yc, /funded, /crypto, /recent, /hiring, /opportunities, /digest, /today, /pending, /stats, /settings, /pause, or /resume.",
+      );
+    });
+    this.bot.command("discover", async (ctx) => {
+      await this.sendFiltered(ctx, "today", "Discoveries", () => true);
+    });
+    this.bot.command("yc", async (ctx) => {
+      await this.sendFiltered(ctx, "today", "YC discoveries", (lead) => lead.kind === "yc_company");
+    });
+    this.bot.command("funded", async (ctx) => {
+      await this.sendFiltered(
+        ctx,
+        "today",
+        "Funding discoveries",
+        (lead) => lead.kind === "funding" || lead.kind === "sec_filing",
+      );
+    });
+    this.bot.command("crypto", async (ctx) => {
+      await this.sendFiltered(
+        ctx,
+        "today",
+        "Crypto and Web3 discoveries",
+        (lead) => lead.kind === "crypto",
+      );
+    });
+    this.bot.command("recent", async (ctx) => {
+      await this.sendFiltered(ctx, "today", "Recent discoveries", () => true);
+    });
+    this.bot.command("hiring", async (ctx) => {
+      await this.sendFiltered(
+        ctx,
+        "pending",
+        "Verified and inferred hiring signals",
+        (lead) => lead.kind === "hiring" || Boolean(lead.hiringSignal),
+      );
+    });
+    this.bot.command("opportunities", async (ctx) => {
+      await this.sendFiltered(
+        ctx,
+        "pending",
+        "Potential opportunities",
+        (lead) => lead.kind === "hiring" || lead.kind === "yc_company" || lead.kind === "funding",
+      );
+    });
+    this.bot.command("digest", async (ctx) => {
+      const leads = await this.repository.listLeads("today");
+      const counts = {
+        yc: leads.filter((lead) => lead.kind === "yc_company").length,
+        funded: leads.filter((lead) => lead.kind === "funding" || lead.kind === "sec_filing")
+          .length,
+        crypto: leads.filter((lead) => lead.kind === "crypto").length,
+        hiring: leads.filter((lead) => lead.kind === "hiring").length,
+      };
+      await ctx.reply(
+        `YC Pipeline daily digest\nYC: ${counts.yc}\nFunding: ${counts.funded}\nCrypto: ${counts.crypto}\nHiring: ${counts.hiring}\nTotal: ${leads.length}`,
+      );
+    });
+    this.bot.command("settings", async (ctx) => {
+      await ctx.reply(
+        `Polling: ${this.pollControl.isPaused() ? "paused" : "active"}\nUse /pause or /resume to control ingestion.`,
+      );
     });
     this.bot.command("today", async (ctx) => {
       await this.sendList(ctx, "today", "Leads found in the last 24 hours");
@@ -159,6 +224,15 @@ export class TelegramBot implements Notifier {
   async start(): Promise<void> {
     await this.bot.api.setMyCommands([
       { command: "start", description: "Show help" },
+      { command: "discover", description: "Recent startup discoveries" },
+      { command: "yc", description: "Recent YC companies" },
+      { command: "funded", description: "Funding announcements" },
+      { command: "crypto", description: "Crypto and Web3 discoveries" },
+      { command: "recent", description: "Last 24 hours" },
+      { command: "hiring", description: "Verified and inferred hiring signals" },
+      { command: "opportunities", description: "Potential opportunities" },
+      { command: "digest", description: "Daily discovery summary" },
+      { command: "settings", description: "Polling settings" },
       { command: "today", description: "Leads from the last 24 hours" },
       { command: "pending", description: "Leads still marked new" },
       { command: "stats", description: "Pipeline, feed, credit and database stats" },
@@ -196,6 +270,23 @@ export class TelegramBot implements Notifier {
       await ctx.reply(`${title}: none.`);
       return;
     }
+    for (const lead of leads) {
+      await ctx.reply(leadText(lead), { reply_markup: keyboard(lead.id) });
+    }
+  }
+
+  private async sendFiltered(
+    ctx: { reply: (text: string, options?: { reply_markup?: InlineKeyboard }) => Promise<unknown> },
+    kind: "today" | "pending",
+    title: string,
+    predicate: (lead: LeadSummary) => boolean,
+  ): Promise<void> {
+    const leads = (await this.repository.listLeads(kind)).filter(predicate).slice(0, 10);
+    if (!leads.length) {
+      await ctx.reply(`${title}: none.`);
+      return;
+    }
+    await ctx.reply(`${title}: ${leads.length}${leads.length === 10 ? " (latest 10)" : ""}`);
     for (const lead of leads) {
       await ctx.reply(leadText(lead), { reply_markup: keyboard(lead.id) });
     }

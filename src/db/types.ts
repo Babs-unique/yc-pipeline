@@ -1,11 +1,19 @@
-import type { Contact, ExtractedLead, LeadNotification } from "../core/types.js";
+import type { Contact, ExtractedLead, LeadKind, LeadNotification } from "../core/types.js";
 
 export interface PersistLeadInput {
+  kind: LeadKind;
+  batch: string | null;
   lead: ExtractedLead;
   contacts: Contact[];
   sourceUrl: string;
   sourceName: string;
   score: string;
+  provenance?: {
+    provider: string;
+    externalId: string | null;
+    contentHash: string;
+    payload: unknown;
+  };
 }
 
 export interface PersistLeadResult {
@@ -15,6 +23,8 @@ export interface PersistLeadResult {
 
 export interface LeadSummary {
   id: string;
+  kind: LeadKind;
+  batch: string | null;
   company: string;
   amount: string | null;
   roundType: string | null;
@@ -26,4 +36,6 @@ export interface LeadSummary {
   sourceUrl: string;
   contacts: Contact[];
   createdAt: Date;
+  industry: string | null;
+  location: string | null;
 }

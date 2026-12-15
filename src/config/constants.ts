@@ -1,4 +1,5 @@
 export const DEFAULT_FEEDS = [
+  "https://yc-oss.github.io/api/changes/latest.json",
   "https://techcrunch.com/category/venture/feed/",
   "https://news.crunchbase.com/feed/",
   "https://tech.eu/feed/",

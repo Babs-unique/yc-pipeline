@@ -8,6 +8,7 @@ export interface FeedHealth {
   lastSuccessAt: Date | null;
   lastFailureAt: Date | null;
   lastError: string | null;
+  errorClass: string | null;
 }
 
 export interface DatabaseStats {
@@ -30,7 +31,12 @@ export interface SeedwatchStore {
   feedStates(): Promise<FeedHealth[]>;
   recordFeedSuccess(url: string, sourceName: string): Promise<boolean>;
   completeFeedBaseline(url: string): Promise<void>;
-  recordFeedFailure(url: string, sourceName: string, error: string): Promise<number>;
+  recordFeedFailure(
+    url: string,
+    sourceName: string,
+    error: string,
+    errorClass?: string,
+  ): Promise<number>;
   reserveApolloRequest(maxPerDay: number, now?: Date): Promise<boolean>;
   deferApolloUntil(retryAfterSeconds: number, now?: Date): Promise<void>;
   deleteSeenBatch(before: Date, take: number): Promise<number>;

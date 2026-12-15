@@ -7,6 +7,23 @@ const optionalApiKey = z.preprocess(
   (value) => (value === "" ? undefined : value),
   z.string().min(1).optional(),
 );
+const optionalUrlList = z.preprocess(
+  (value) => (typeof value === "string" && value.trim() ? value : undefined),
+  z
+    .string()
+    .transform((value) =>
+      value
+        .split(",")
+        .map((url) => url.trim())
+        .filter(Boolean),
+    )
+    .pipe(z.array(z.string().url("must contain valid URLs")).min(1))
+    .optional(),
+);
+const booleanFlag = z.preprocess(
+  (value) => (typeof value === "string" ? value.toLowerCase() === "true" : value),
+  z.boolean().default(true),
+);
 
 const envSchema = z
   .object({
@@ -17,7 +34,7 @@ const envSchema = z
     GROQ_API_KEY: optionalApiKey,
     GROQ_MODEL: z.string().min(1).default("openai/gpt-oss-20b"),
     LEAD_EXTRACTOR_PRIMARY: z.enum(["gemini", "groq"]).default("gemini"),
-    APOLLO_API_KEY: z.string().min(1),
+    APOLLO_API_KEY: optionalApiKey,
     TELEGRAM_BOT_TOKEN: z.string().min(1),
     TELEGRAM_ALLOWED_CHAT_IDS: z
       .string()
@@ -39,6 +56,13 @@ const envSchema = z
           .filter(Boolean),
       )
       .pipe(z.array(z.string().url("must be a valid feed URL")).min(1)),
+    SEC_ENABLED: booleanFlag,
+    SEC_USER_AGENT: z.string().min(1).default("YC-Pipeline/1.0 (public EDGAR integration)"),
+    DEFI_LLAMA_ENABLED: booleanFlag,
+    CAREERS_URLS: optionalUrlList,
+    SOURCE_REQUEST_TIMEOUT_MS: positiveInt(15_000),
+    SOURCE_MIN_INTERVAL_MS: positiveInt(1_000),
+    SOURCE_MAX_CONCURRENT: positiveInt(3),
     POLL_CRON: z
       .string()
       .min(1)

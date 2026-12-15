@@ -188,7 +188,7 @@ class DnsPatternFallback implements PatternFallback {
 }
 
 export class ApolloEmailProvider implements EmailProvider {
-  private readonly apollo: ApolloApi;
+  private readonly apollo: ApolloApi | null;
   private readonly fallback = new DnsPatternFallback();
 
   constructor(
@@ -196,7 +196,7 @@ export class ApolloEmailProvider implements EmailProvider {
     private readonly repository: EnrichmentStore,
     private readonly logger: Logger,
   ) {
-    this.apollo = new ApolloApi(config.APOLLO_API_KEY, logger);
+    this.apollo = config.APOLLO_API_KEY ? new ApolloApi(config.APOLLO_API_KEY, logger) : null;
   }
 
   async enrich(lead: ExtractedLead) {
