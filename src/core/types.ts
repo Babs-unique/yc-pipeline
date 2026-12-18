@@ -70,6 +70,8 @@ export interface NormalizedDiscovery {
   location: string | null;
   externalId: string;
   sourceUrl: string;
+  filingDetailUrl?: string | null;
+  primaryDocumentUrl?: string | null;
   sourceName: string;
   tags: string[];
   announcedAt: Date | null;
@@ -91,6 +93,8 @@ export interface LeadNotification {
   remoteFriendly: boolean | null;
   sourceName: string;
   sourceUrl: string;
+  filingDetailUrl?: string | null;
+  primaryDocumentUrl?: string | null;
   contacts: Contact[];
   score: string;
   industry?: string | null;

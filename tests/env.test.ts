@@ -56,4 +56,26 @@ describe("LLM environment configuration", () => {
       "Configure at least one of GEMINI_API_KEY or GROQ_API_KEY",
     );
   });
+
+  it("keeps SEC disabled without a contact address and requires one when enabled", () => {
+    const config = parseEnv({ ...requiredEnv, GEMINI_API_KEY: "test-gemini-key" });
+    expect(config.SEC_ENABLED).toBe(false);
+
+    expect(() =>
+      parseEnv({
+        ...requiredEnv,
+        GEMINI_API_KEY: "test-gemini-key",
+        SEC_ENABLED: "true",
+      }),
+    ).toThrow("SEC_CONTACT_EMAIL");
+
+    expect(
+      parseEnv({
+        ...requiredEnv,
+        GEMINI_API_KEY: "test-gemini-key",
+        SEC_ENABLED: "true",
+        SEC_CONTACT_EMAIL: "contact@example.com",
+      }).SEC_CONTACT_EMAIL,
+    ).toBe("contact@example.com");
+  });
 });

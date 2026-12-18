@@ -95,6 +95,8 @@ model Lead {
   remoteFriendly Boolean?       @map("remote_friendly")
   techHints      String[]       @default([]) @map("tech_hints")
   sourceUrl      String         @map("source_url")
+  filingDetailUrl String?       @map("filing_detail_url")
+  primaryDocumentUrl String?    @map("primary_document_url")
   sourceName     String         @default("") @map("source_name")
   outreachStatus OutreachStatus @default(new) @map("outreach_status")
   notes          String?

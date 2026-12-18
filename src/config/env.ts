@@ -7,6 +7,10 @@ const optionalApiKey = z.preprocess(
   (value) => (value === "" ? undefined : value),
   z.string().min(1).optional(),
 );
+const optionalContactEmail = z.preprocess(
+  (value) => (value === "" ? undefined : value),
+  z.string().email().optional(),
+);
 const optionalUrlList = z.preprocess(
   (value) => (typeof value === "string" && value.trim() ? value : undefined),
   z
@@ -23,6 +27,10 @@ const optionalUrlList = z.preprocess(
 const booleanFlag = z.preprocess(
   (value) => (typeof value === "string" ? value.toLowerCase() === "true" : value),
   z.boolean().default(true),
+);
+const disabledByDefaultFlag = z.preprocess(
+  (value) => (typeof value === "string" ? value.toLowerCase() === "true" : value),
+  z.boolean().default(false),
 );
 
 const envSchema = z
@@ -56,8 +64,8 @@ const envSchema = z
           .filter(Boolean),
       )
       .pipe(z.array(z.string().url("must be a valid feed URL")).min(1)),
-    SEC_ENABLED: booleanFlag,
-    SEC_USER_AGENT: z.string().min(1).default("YC-Pipeline/1.0 (public EDGAR integration)"),
+    SEC_ENABLED: disabledByDefaultFlag,
+    SEC_CONTACT_EMAIL: optionalContactEmail,
     DEFI_LLAMA_ENABLED: booleanFlag,
     CAREERS_URLS: optionalUrlList,
     SOURCE_REQUEST_TIMEOUT_MS: positiveInt(15_000),
@@ -78,6 +86,15 @@ const envSchema = z
     FEED_FAILURE_ALERT_THRESHOLD: positiveInt(3),
     PORT: positiveInt(3000),
     LOG_LEVEL: z.enum(["fatal", "error", "warn", "info", "debug", "trace"]).default("info"),
+  })
+  .superRefine(({ SEC_ENABLED, SEC_CONTACT_EMAIL }, context) => {
+    if (SEC_ENABLED && !SEC_CONTACT_EMAIL) {
+      context.addIssue({
+        code: "custom",
+        path: ["SEC_CONTACT_EMAIL"],
+        message: "is required when SEC_ENABLED is true; SEC requests identify this contact",
+      });
+    }
   })
   .refine(({ GEMINI_API_KEY, GROQ_API_KEY }) => Boolean(GEMINI_API_KEY || GROQ_API_KEY), {
     message: "Configure at least one of GEMINI_API_KEY or GROQ_API_KEY",

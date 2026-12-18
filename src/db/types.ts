@@ -6,6 +6,8 @@ export interface PersistLeadInput {
   lead: ExtractedLead;
   contacts: Contact[];
   sourceUrl: string;
+  filingDetailUrl?: string | null;
+  primaryDocumentUrl?: string | null;
   sourceName: string;
   score: string;
   provenance?: {
@@ -34,6 +36,8 @@ export interface LeadSummary {
   remoteFriendly: boolean | null;
   sourceName: string;
   sourceUrl: string;
+  filingDetailUrl: string | null;
+  primaryDocumentUrl: string | null;
   contacts: Contact[];
   createdAt: Date;
   industry: string | null;

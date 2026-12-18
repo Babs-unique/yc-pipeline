@@ -41,6 +41,8 @@ function toSummary(
     remoteFriendly: lead.remoteFriendly,
     sourceName: lead.sourceName,
     sourceUrl: lead.sourceUrl,
+    filingDetailUrl: lead.filingDetailUrl,
+    primaryDocumentUrl: lead.primaryDocumentUrl,
     contacts: lead.contacts.map(toContact),
     createdAt: lead.createdAt,
     industry: lead.company.industry,
@@ -134,6 +136,8 @@ export class SeedwatchRepository implements SeedwatchStore {
             remoteFriendly: input.lead.remoteFriendly,
             techHints: input.lead.techHints,
             sourceUrl: input.sourceUrl,
+            filingDetailUrl: input.filingDetailUrl ?? null,
+            primaryDocumentUrl: input.primaryDocumentUrl ?? null,
             sourceName: input.sourceName,
             createdAt: now,
             contacts: {

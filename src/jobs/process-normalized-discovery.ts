@@ -33,6 +33,8 @@ export async function processNormalizedDiscovery(
     },
     contacts: [],
     sourceUrl: discovery.sourceUrl,
+    filingDetailUrl: discovery.filingDetailUrl ?? null,
+    primaryDocumentUrl: discovery.primaryDocumentUrl ?? null,
     sourceName: discovery.sourceName,
     score: discovery.confirmed ? "✅" : "",
     provenance: {

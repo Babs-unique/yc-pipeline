@@ -27,7 +27,7 @@ function truncate(text: string, limit = 3900): string {
   return text.length <= limit ? text : `${text.slice(0, limit - 18)}\n… (truncated)`;
 }
 
-function leadText(lead: LeadNotification | LeadSummary): string {
+export function formatLeadText(lead: LeadNotification | LeadSummary): string {
   const lines = [
     lead.kind === "yc_company"
       ? `YC company${lead.batch ? ` · ${lead.batch}` : ""}: ${lead.company}`
@@ -48,7 +48,12 @@ function leadText(lead: LeadNotification | LeadSummary): string {
           .join("\n")
       : "No emails found yet",
     "",
-    `${lead.sourceName} ${lead.sourceUrl}`.trim(),
+    lead.sourceName === "SEC EDGAR" && "filingDetailUrl" in lead && lead.filingDetailUrl
+      ? `SEC filing: ${lead.filingDetailUrl}`
+      : `${lead.sourceName} ${lead.sourceUrl}`.trim(),
+    lead.sourceName === "SEC EDGAR" && lead.primaryDocumentUrl
+      ? `Primary document: ${lead.primaryDocumentUrl}`
+      : null,
   ];
   return truncate(lines.filter((line): line is string => line !== null).join("\n"));
 }
@@ -250,7 +255,9 @@ export class TelegramBot implements Notifier {
 
   async sendLead(lead: LeadNotification): Promise<void> {
     for (const chatId of this.allowedChats) {
-      await this.bot.api.sendMessage(chatId, leadText(lead), { reply_markup: keyboard(lead.id) });
+      await this.bot.api.sendMessage(chatId, formatLeadText(lead), {
+        reply_markup: keyboard(lead.id),
+      });
     }
   }
 
@@ -271,7 +278,7 @@ export class TelegramBot implements Notifier {
       return;
     }
     for (const lead of leads) {
-      await ctx.reply(leadText(lead), { reply_markup: keyboard(lead.id) });
+      await ctx.reply(formatLeadText(lead), { reply_markup: keyboard(lead.id) });
     }
   }
 
@@ -288,7 +295,7 @@ export class TelegramBot implements Notifier {
     }
     await ctx.reply(`${title}: ${leads.length}${leads.length === 10 ? " (latest 10)" : ""}`);
     for (const lead of leads) {
-      await ctx.reply(leadText(lead), { reply_markup: keyboard(lead.id) });
+      await ctx.reply(formatLeadText(lead), { reply_markup: keyboard(lead.id) });
     }
   }
 }
